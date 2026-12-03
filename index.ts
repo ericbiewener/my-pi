@@ -7,7 +7,8 @@ import {
 import { formatContextTokens, usageFields } from "./usage.ts";
 import { installPrompt } from "./prompt.ts";
 
-const cyan = parseColor("#53bdfb");
+const white = parseColor("#ffffff");
+const yellow = parseColor("#e8c65a");
 const magenta = parseColor("#cda1fa");
 const green = parseColor("#83cf86");
 const darkRed = parseColor("#ac303a");
@@ -18,14 +19,15 @@ const thinkingColors = {
   off: green,
   minimal: green,
   low: green,
-  medium: parseColor("#e8c65a"),
+  medium: yellow,
   high: parseColor("#f2974a"),
   xhigh: parseColor("#ff6068"),
   max: darkRed,
 };
 
-function thinkingColor(level: ReturnType<ExtensionAPI["getThinkingLevel"]>) {
-  return thinkingColors[level] ?? darkRed;
+function modelColors(modelId: string | undefined, level: ReturnType<ExtensionAPI["getThinkingLevel"]>) {
+  if (modelId?.startsWith("ebay-")) return { name: green, thinking: green };
+  return { name: yellow, thinking: thinkingColors[level] ?? darkRed };
 }
 
 function contextGauge(theme: Theme, usage: ContextUsage | undefined, modelWindow: number | undefined, width: number) {
@@ -52,14 +54,14 @@ function location(theme: Theme, cwd: string, branch: string | null, dirty: boole
   const fromHome = relative(homedir(), absolute);
   const insideHome = fromHome !== ".." && !fromHome.startsWith(`..${sep}`) && !isAbsolute(fromHome);
   const path = insideHome ? (fromHome ? `~${sep}${fromHome}` : "~") : absolute;
-  if (!branch) return theme.style(replaceControlCharacters(path), { fg: cyan });
+  if (!branch) return theme.style(replaceControlCharacters(path), { fg: white });
   const branchLabel = theme.style(replaceControlCharacters(branch) + (dirty ? "*" : ""), { fg: magenta });
   const directory = basename(path);
   if (branch !== "detached" && directory.length > branch.length + 1 && directory.endsWith(`.${branch}`)) {
     const prefix = path.slice(0, -branch.length);
-    return theme.style(replaceControlCharacters(prefix), { fg: cyan }) + branchLabel;
+    return theme.style(replaceControlCharacters(prefix), { fg: white }) + branchLabel;
   }
-  const coloredPath = theme.style(replaceControlCharacters(path), { fg: cyan });
+  const coloredPath = theme.style(replaceControlCharacters(path), { fg: white });
   return `${coloredPath} ${branchLabel}`;
 }
 
@@ -95,7 +97,7 @@ export default function footer(pi: ExtensionAPI) {
   pi.on("session_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
 
-    installPrompt(ctx.ui, () => thinkingColor(pi.getThinkingLevel()));
+    installPrompt(ctx.ui, () => modelColors(ctx.model?.id, pi.getThinkingLevel()).thinking);
     ctx.ui.setFooter((tui, theme, footerData) => {
       let dirty = false;
       let enabledMcpServers: string | undefined;
@@ -167,10 +169,12 @@ export default function footer(pi: ExtensionAPI) {
             ...cached.fields.map(field => theme.fg("muted", field)),
           ];
 
-          let modelLabel = replaceControlCharacters(model?.id ?? "no model");
+          let modelLabel = "no model";
           if (model) {
             const level = pi.getThinkingLevel();
-            modelLabel += "  " + theme.style(level, { fg: thinkingColor(level) });
+            const colors = modelColors(model.id, level);
+            modelLabel = theme.style(replaceControlCharacters(model.id), { fg: colors.name });
+            modelLabel += "  " + theme.style(level, { fg: colors.thinking });
           }
           const extensionStatuses = footerData.getExtensionStatuses();
           if (!extensionStatuses.has("mcp")) enabledMcpServers = undefined;

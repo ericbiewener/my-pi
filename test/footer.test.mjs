@@ -28,16 +28,21 @@ function mount(t, cwd, branch, exec = async () => ({ code: 0, stdout: "" })) {
   });
   const ctx = {
     cwd, mode: "tui", model: { id: "test-model" },
-    ui: { getEditorComponent() {}, setEditorComponent() {}, setFooter(factory) {
-      component = factory({ requestRender() {} }, theme, {
-        getGitBranch: () => data.branch,
-        getExtensionStatuses: () => statuses,
-        onBranchChange(handler) {
-          data.branchChanged = handler;
-          return () => { delete data.branchChanged; };
-        },
-      });
-    } },
+    ui: {
+      theme,
+      getEditorComponent() { return this.editorFactory; },
+      setEditorComponent(factory) { this.editorFactory = factory; },
+      setFooter(factory) {
+        component = factory({ requestRender() {} }, theme, {
+          getGitBranch: () => data.branch,
+          getExtensionStatuses: () => statuses,
+          onBranchChange(handler) {
+            data.branchChanged = handler;
+            return () => { delete data.branchChanged; };
+          },
+        });
+      },
+    },
     getContextUsage: () => data.context,
     sessionManager: { getLeafId: () => data.leaf, getEntries() { data.scans++; return []; } },
   };
@@ -54,7 +59,7 @@ test("only an exact suffix of the final directory replaces the separate branch",
   const display = join("~", "Repos", "org.repo.feature.v2");
   assert.equal(checkout(), display);
   const line = component.render(100)[1];
-  assert.match(line, /\x1b\[38;2;83;189;251m.*org\.repo\./);
+  assert.match(line, /\x1b\[38;2;255;255;255m.*org\.repo\./);
   assert.match(line, /\x1b\[38;2;205;161;250mfeature\.v2/);
   for (const branch of ["main", "v", "feature/v2"]) {
     data.branch = branch;
@@ -118,6 +123,7 @@ test("resizing preserves the full path and respects terminal cell width", t => {
 
 test("thinking colors and context follow the current model and session leaf", t => {
   const { component, data, ctx, plain } = mount(t, homedir(), null);
+  assert.ok(component.render(100)[0].includes("\x1b[38;2;232;198;90mtest-model"));
   for (const [level, color] of Object.entries({
     off: "131;207;134", minimal: "131;207;134", low: "131;207;134", medium: "232;198;90",
     high: "242;151;74", xhigh: "255;96;104", max: "172;48;58",
@@ -133,6 +139,26 @@ test("thinking colors and context follow the current model and session leaf", t 
   data.context = { percent: 0, tokens: 0, contextWindow: 128000 };
   assert.ok(plain(100)[0].includes("0.0% · 0/128k"));
   assert.ok(plain(100)[0].startsWith("other-model"));
+});
+
+test("switching models and thinking levels updates the footer colors and prompt border", t => {
+  const { component, ctx, data } = mount(t, homedir(), null);
+  const editor = ctx.ui.getEditorComponent()(
+    { terminal: { rows: 24 }, requestRender() {} }, { borderColor: text => text }, { matches: () => false },
+  );
+  const styled = (text, color) => styleText(text, { fg: parseColor(color) }, "truecolor");
+  function checkColors(nameColor, thinkingColor) {
+    const row = component.render(100)[0];
+    assert.ok(row.includes(styled(ctx.model.id, nameColor)));
+    assert.ok(row.includes(styled(data.level, thinkingColor)));
+    assert.equal(editor.render(8)[0], styled("╭──────╮", thinkingColor));
+  }
+  ctx.model = { id: "ebay-test" };
+  checkColors("#83cf86", "#83cf86");
+  data.level = "xhigh";
+  checkColors("#83cf86", "#83cf86");
+  ctx.model = { id: "other-ebay-test" };
+  checkColors("#e8c65a", "#ff6068");
 });
 
 test("context gauge matches the reference and keeps the numbers on narrow screens", t => {
