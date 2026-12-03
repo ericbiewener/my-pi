@@ -2,7 +2,7 @@
 
 A TypeScript footer extension for Pi 1.7. The first row pairs the model and thinking level with right-aligned context usage and session totals. The second pairs the checkout with right-aligned extension statuses.
 
-The rounded prompt border is green for model IDs starting with `ebay-` and follows the thinking level’s color for all other models. The prompt has one cell of horizontal padding on each side by default. Pi’s spinner and working message appear in the upper-left edge during a turn. In fullscreen, click `[Copy]` on the lower-right edge to copy the current draft.
+By default, the rounded prompt border follows the thinking level’s color. The prompt has one cell of horizontal padding on each side. Pi’s spinner and working message appear in the upper-left edge during a turn. In fullscreen, click `[Copy]` on the lower-right edge to copy the current draft. A ✅ appears for one second after a successful copy.
 
 ```text
 claude-sonnet-4-5  high             [██░░░░░░░░░░] 14.3% · 39k/272k  ↑ 12.4K  ↓ 3.1K  $0.084
@@ -11,19 +11,38 @@ claude-sonnet-4-5  high             [██░░░░░░░░░░] 14.3%
 
 ## Try it
 
-Run this command from the checkout to try the footer for one session.
+From the checkout, install the dependencies and launch Pi to try the footer for one session.
 
 ```sh
+pnpm install
 pi --no-extensions -e ./index.ts
 ```
 
 To enable it in your regular Pi sessions, run `pi install .` here, then restart Pi or run `/reload`. Pi loads the TypeScript directly. If you use pi-open-tui too, keep this package after it in Pi's package list and leave pi-open-tui's “Footer in editor border” option off.
 
-## Reading the footer
+## Configure model colors
+
+Run `/model-colors` in Pi and choose **Add rule**. For example, enter `ebay-*` as the model ID pattern, choose `* (any thinking level)`, then select the green swatch. The footer’s model name, thinking level, and prompt border will all turn green when that rule matches. You can also enter a custom `#RRGGBB` color.
+
+Choose **On** at the **Shimmer** prompt to sweep a highlight across the prompt border, model name, and thinking level in the selected color. The highlight lines up vertically across all three. Shimmer defaults to **Off**. To toggle it later, select the rule and choose **Turn shimmer on** or **Turn shimmer off**.
+
+Both patterns match the entire field and are case-sensitive. Use `*` for any sequence of characters and `?` for one character. For example, the thinking pattern `*high` matches both `high` and `xhigh`. The first matching rule wins. Select an existing rule to edit, move, or delete it.
+
+The rule list starts empty. Changes take effect immediately in the current session and are saved in your Pi agent directory (normally `~/.pi/agent/pi-tui-edb-colors.json`).
+
+## Configure individual items
+
+Open `/footer-colors`, or choose **Footer items…** in `/model-colors`. Select an item, pick a swatch or enter a hex color, and choose whether it shimmers. These settings apply across all models. A global override for the model name, thinking level, or prompt border takes precedence over that item's model rule. **Restore default** returns the item to its model rule, theme, or extension-provided colors.
+
+You can style the working directory, Git branch, context usage, input tokens, output tokens, session cost, CLM, MCP, and other extension statuses independently. Active extensions appear in the menu. **Other extension status…** accepts a status key before the extension is active. Item settings are saved in `pi-tui-edb-footer.json` in your Pi agent directory.
+
+The branch color also applies to the branch name inside a worktree path. For example, in `~/repos/app.topic/src` on branch `topic`, the path uses the CWD color and `topic` uses the branch color. The dirty marker uses the branch color too.
+
+## Reading the default footer
 
 - The full directory path appears in white with `~` for home. In `~/Repos/Work/opal-ai.topic`, checking out `topic` turns just `topic` magenta. Checking out `main` shows the whole path in white followed by a separate magenta `main`. Long paths wrap across rows.
 - A magenta `*` after the branch (e.g. `opal-ai.topic*` or `opal-ai main*`) means the worktree has staged, unstaged, or untracked changes. The marker refreshes every three seconds, including for edits made outside Pi.
-- For model IDs starting with `ebay-`, the model name and thinking level share the prompt border’s green. For other models, the name appears in yellow and the thinking level uses green for off, minimal, and low, yellow for medium, orange for high, red for xhigh, and dark red for max.
+- With no matching color rule, the model name appears in yellow. The thinking level and prompt border use green for off, minimal, and low, yellow for medium, orange for high, red for xhigh, and dark red for max.
 - The context bar shows the percentage used and the used/total tokens for the active model. It turns the theme's warning color at 70% and error color at 90%. A dash means Pi is waiting for a measurement, including after compaction.
 - `↑` and `↓` count session input and output tokens. Output includes reasoning tokens. The dollar amount appears as cost accrues and can include catalog estimates.
 

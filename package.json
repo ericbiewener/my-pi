@@ -6,7 +6,7 @@
   "pi": {
     "extensions": ["./index.ts"]
   },
-  "files": ["index.ts", "prompt.ts", "usage.ts"],
+  "files": ["index.ts", "color-config.ts", "color-settings.ts", "footer-items.ts", "footer-layout.ts", "model-colors.ts", "prompt.ts", "shimmer.ts", "usage.ts"],
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "typecheck": "tsc --noEmit"
@@ -30,6 +30,10 @@
     "@earendil-works/pi-coding-agent": "1.7.0",
     "@earendil-works/pi-tui": "1.7.0",
     "@types/node": "^22.20.7",
+    "@types/proper-lockfile": "4.1.4",
     "typescript": "^6.0.3"
+  },
+  "dependencies": {
+    "proper-lockfile": "4.1.2"
   }
 }

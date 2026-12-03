@@ -11,7 +11,7 @@ const plain = rows => rows.map(stripTerminalSequences);
 
 function mount(previous, copyDraft) {
   let editor;
-  const state = { color: parseColor("#83cf86") };
+  const state = { color: parseColor("#83cf86"), shimmer: false };
   installPrompt({
     theme: { style: (text, style) => styleText(text, style, "truecolor"), fg: (_, text) => text },
     getEditorComponent: () => previous,
@@ -19,7 +19,7 @@ function mount(previous, copyDraft) {
       editor = factory(tui, theme, keybindings);
       editor.setPaddingX?.(0); // Pi reapplies its saved setting after mounting.
     },
-  }, () => state.color, copyDraft);
+  }, () => ({ thinking: state.color, shimmer: state.shimmer }), copyDraft);
   return { editor, state };
 }
 
@@ -54,6 +54,36 @@ test("mouse coordinates match the framed draft and the completion menu", () => {
   }
 });
 
+test("shimmer moves shades across the border and stops scheduling frames when disabled or hidden", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { editor, state } = mount();
+  state.shimmer = true;
+  editor.focused = true;
+  editor.setText("界");
+  const redraw = t.mock.method(tui, "requestRender");
+  const first = editor.render(42);
+  assert.equal(visibleWidth(first[0]), 42);
+  assert.ok(new Set(first[0].match(/\x1b\[38;2;[\d;]+m/g)).size > 8);
+  assert.ok(first[1].includes(CURSOR_MARKER));
+  assert.ok(plain(first).at(-1).endsWith(" [Copy] ─╯"));
+  editor.render(42);
+  t.mock.timers.tick(80);
+  assert.equal(redraw.mock.callCount(), 1);
+  const second = editor.render(42);
+  assert.deepEqual(plain(second), plain(first));
+  assert.ok(second.every((row, i) => row !== first[i]));
+  state.shimmer = false;
+  const solid = editor.render(42);
+  assert.deepEqual(plain(solid), plain(first));
+  assert.equal(solid[0], styleText(plain(solid)[0], { fg: state.color }, "truecolor"));
+  t.mock.timers.tick(1000);
+  assert.equal(redraw.mock.callCount(), 2); // The shared clock finishes its already scheduled frame.
+  state.shimmer = true;
+  editor.render(42);
+  t.mock.timers.tick(1000); // No render follows, as when a dialog takes the editor's place.
+  assert.equal(redraw.mock.callCount(), 3);
+});
+
 test("native animated working status occupies the upper-left border, then clears", () => {
   const previous = new CustomEditor(tui, theme, keybindings);
   const render = previous.render.bind(previous);
@@ -80,7 +110,9 @@ test("native animated working status occupies the upper-left border, then clears
   assert.equal(plain(editor.render(40))[0], "╭" + "─".repeat(38) + "╮");
 });
 
-test("fullscreen Copy button copies the expanded draft on click", () => {
+test("fullscreen Copy button copies the expanded draft and briefly confirms success", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const redraw = t.mock.method(tui, "requestRender");
   const copied = [];
   const { editor } = mount(undefined, async text => { copied.push(text); });
   const width = 40;
@@ -96,6 +128,20 @@ test("fullscreen Copy button copies the expanded draft on click", () => {
   editor.handleMouse({ ...click, shift: true });
   editor.handleMouse({ ...click, x: 2 });
   assert.deepEqual(copied, ["expanded draft"]);
+  await Promise.resolve();
+  assert.ok(redraw.mock.callCount() > 0);
+  const confirmed = plain(editor.render(width)).at(-1);
+  assert.equal(confirmed, bottom.replace("[Copy]", "  ✅  "));
+  assert.equal(visibleWidth(confirmed), width);
+  t.mock.timers.tick(750);
+  editor.handleMouse(click);
+  await Promise.resolve();
+  t.mock.timers.tick(750);
+  assert.equal(plain(editor.render(width)).at(-1), confirmed);
+  redraw.mock.resetCalls();
+  t.mock.timers.tick(250);
+  assert.equal(redraw.mock.callCount(), 1);
+  assert.equal(plain(editor.render(width)).at(-1), bottom);
   editor.setText("");
   assert.ok(!plain(editor.render(width)).at(-1).includes("[Copy]"));
 });

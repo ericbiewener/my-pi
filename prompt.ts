@@ -1,10 +1,12 @@
 import { copyToClipboard, CustomEditor, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import { type Color, type EditorComponent, stripTerminalSequences, truncateToWidth } from "@earendil-works/pi-tui";
+import { type Color, type EditorComponent, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { Shimmer } from "./shimmer.ts";
 
 const copyLabel = "[Copy]";
+const copiedLabel = "  ✅  "; // Center the two-cell checkmark in the same six-cell button.
 const copySpace = copyLabel.length + 3; // A space on each side, then one stroke before the corner.
 
-export function installPrompt(ui: ExtensionUIContext, getBorderColor: () => Color, copyDraft = copyToClipboard) {
+export function installPrompt(ui: ExtensionUIContext, getModelColors: () => { thinking: Color; shimmer: boolean }, copyDraft = copyToClipboard, animation = new Shimmer()) {
   const previous = ui.getEditorComponent();
   ui.setEditorComponent((tui, theme, keybindings) => {
     const editor: EditorComponent = previous?.(tui, theme, keybindings)
@@ -19,6 +21,7 @@ export function installPrompt(ui: ExtensionUIContext, getBorderColor: () => Colo
 
     let framedWidth = 0;
     let copyRow = -1;
+    let copiedTimer: NodeJS.Timeout | undefined;
     const handleMouse = editor.handleMouse?.bind(editor);
     editor.handleMouse = event => {
       if (!framedWidth || event.width !== framedWidth) return handleMouse?.(event);
@@ -27,8 +30,15 @@ export function installPrompt(ui: ExtensionUIContext, getBorderColor: () => Colo
           event.button === "left" && !event.shift && !event.alt && !event.ctrl) {
         // Pi synthesizes a click after a handled press and release on the same cell.
         if (event.type === "click") {
-          void copyDraft(editor.getExpandedText?.() ?? editor.getText())
-            .catch(() => ui.notify("Could not copy the draft to the clipboard.", "error"));
+          void copyDraft(editor.getExpandedText?.() ?? editor.getText()).then(() => {
+            clearTimeout(copiedTimer);
+            copiedTimer = setTimeout(() => {
+              copiedTimer = undefined;
+              tui.requestRender();
+            }, 1000);
+            copiedTimer.unref();
+            tui.requestRender();
+          }, () => ui.notify("Could not copy the draft to the clipboard.", "error"));
         }
         if (event.type === "press" || event.type === "click") return { handled: true, render: false };
       }
@@ -41,7 +51,7 @@ export function installPrompt(ui: ExtensionUIContext, getBorderColor: () => Colo
       copyRow = -1;
       if (width < 3) return render(width);
       const innerWidth = width - 2;
-      const color = getBorderColor();
+      const { thinking: color, shimmer } = getModelColors();
       const paint = (text: string) => ui.theme.style(text, { fg: color });
       // Pi draws its bottom border last, then appends any completion rows. Track the
       // painted border so a draft containing box-drawing characters is still editable text.
@@ -61,20 +71,31 @@ export function installPrompt(ui: ExtensionUIContext, getBorderColor: () => Colo
       if (!bottomBorder || bottom < 2) return render(width);
 
       framedWidth = width;
-      const rail = paint("│");
+      const paintShimmer = shimmer ? animation.painter(tui, ui.theme, color) : undefined;
+      function paintBorder(text: string, column = 0) {
+        if (!paintShimmer) return paint(text);
+        // Keep Pi's embedded working status and scroll hints in the base color.
+        return text.replace(/([─│╭╮╰╯]+)|[^─│╭╮╰╯]+/gu, (part, strokes) => {
+          const styled = strokes ? paintShimmer(part, column) : paint(part);
+          column += visibleWidth(part);
+          return styled;
+        });
+      }
       const edge = stripTerminalSequences(bottomBorder);
-      let lower = paint("╰" + edge + "╯");
+      let lower: string;
       if (tui.mode === "fullscreen" && edge.endsWith("─".repeat(copySpace)) && editor.getText()) {
         copyRow = bottom;
-        lower = paint("╰" + edge.slice(0, -copySpace) + " ") + ui.theme.fg("muted", copyLabel) + paint(" ─╯");
-      }
+        const label = copiedTimer ? copiedLabel : copyLabel;
+        lower = paintBorder("╰" + edge.slice(0, -copySpace) + " ")
+          + ui.theme.fg("muted", label) + paintBorder(" ─╯", width - 3);
+      } else lower = paintBorder("╰" + edge + "╯");
 
       return rows.map((line, index) => {
         // Pi supplies the live spinner, working message and scroll hints in its edge rows.
-        if (index === 0) return paint("╭" + stripTerminalSequences(line) + "╮");
+        if (index === 0) return paintBorder("╭" + stripTerminalSequences(line) + "╮");
         if (index === bottom) return lower;
         const content = truncateToWidth(line, innerWidth, "", true);
-        return index < bottom ? rail + content + rail : " " + content + " ";
+        return index < bottom ? paintBorder("│") + content + paintBorder("│", width - 1) : " " + content + " ";
       });
     };
     return editor;

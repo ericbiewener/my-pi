@@ -1,104 +1,138 @@
 import { homedir } from "node:os";
-import { basename, isAbsolute, relative, resolve, sep } from "node:path";
-import type { ContextUsage, ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { getAgentDir, type ContextUsage, type ExtensionAPI, type ExtensionUIContext, type Theme } from "@earendil-works/pi-coding-agent";
 import {
-  parseColor, replaceControlCharacters, stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi,
+  type Color, parseColor, replaceControlCharacters, stripTerminalSequences, truncateToWidth, visibleWidth,
 } from "@earendil-works/pi-tui";
 import { formatContextTokens, usageFields } from "./usage.ts";
 import { installPrompt } from "./prompt.ts";
+import { Shimmer } from "./shimmer.ts";
+import { configureColors } from "./color-settings.ts";
+import { type ColorRule, modelColors, readColorRules } from "./model-colors.ts";
+import { alignedRows, type Field, type Paint } from "./footer-layout.ts";
+import { configureItems, readItemStyles, statusItem, type ItemStyles } from "./footer-items.ts";
 
 const white = parseColor("#ffffff");
-const yellow = parseColor("#e8c65a");
 const magenta = parseColor("#cda1fa");
-const green = parseColor("#83cf86");
-const darkRed = parseColor("#ac303a");
 const lavender = parseColor("#a699d8");
 const contextTrack = parseColor("#282d33");
 const contextPunctuation = parseColor("#7e888e");
-const thinkingColors = {
-  off: green,
-  minimal: green,
-  low: green,
-  medium: yellow,
-  high: parseColor("#f2974a"),
-  xhigh: parseColor("#ff6068"),
-  max: darkRed,
-};
 
-function modelColors(modelId: string | undefined, level: ReturnType<ExtensionAPI["getThinkingLevel"]>) {
-  if (modelId?.startsWith("ebay-")) return { name: green, thinking: green };
-  return { name: yellow, thinking: thinkingColors[level] ?? darkRed };
-}
-
-function contextGauge(theme: Theme, usage: ContextUsage | undefined, modelWindow: number | undefined, width: number) {
+function contextGauge(theme: Theme, usage: ContextUsage | undefined, modelWindow: number | undefined, width: number,
+    customText?: Paint, customFill?: Paint): Field {
   const capacity = usage?.contextWindow ?? modelWindow;
   if (!usage || usage.percent === null || usage.tokens === null) {
-    return theme.fg("muted", capacity ? `ctx —/${formatContextTokens(capacity)}` : "ctx —");
+    return [{ text: capacity ? `ctx —/${formatContextTokens(capacity)}` : "ctx —", paint: customText ?? (text => theme.fg("muted", text)) }];
   }
 
   const { percent, tokens, contextWindow } = usage;
   const accent = percent >= 90 ? theme.colors.error : percent >= 70 ? theme.colors.warning : lavender;
-  const punctuation = (text: string) => theme.style(text, { fg: contextPunctuation });
-  const counts = theme.fg("text", formatContextTokens(tokens)) + punctuation("/") + theme.fg("text", formatContextTokens(contextWindow));
-  const readout = theme.style(`${percent.toFixed(1)}%`, { fg: accent }) + punctuation(" · ") + counts;
-
-  const cells = Math.min(12, width - visibleWidth(readout) - 3); // Two brackets and a space.
+  const punctuation: Paint = customText ?? (text => theme.style(text, { fg: contextPunctuation }));
+  const count: Paint = customText ?? (text => theme.fg("text", text));
+  const readout: Field = [
+    { text: `${percent.toFixed(1)}%`, paint: customText ?? (text => theme.style(text, { fg: accent })) },
+    { text: " · ", paint: punctuation },
+    { text: formatContextTokens(tokens), paint: count },
+    { text: "/", paint: punctuation },
+    { text: formatContextTokens(contextWindow), paint: count },
+  ];
+  const cells = Math.min(12, width - readout.reduce((sum, span) => sum + visibleWidth(span.text), 0) - 3);
   if (cells < 4) return readout;
   const filled = Math.round(cells * Math.max(0, Math.min(100, percent)) / 100);
-  const bar = theme.style(" ".repeat(filled), { bg: accent }) + theme.style(" ".repeat(cells - filled), { bg: contextTrack });
-  return punctuation("[") + bar + punctuation("]") + " " + readout;
+  return [
+    { text: "[", paint: punctuation },
+    { text: " ".repeat(filled), paint: customFill ?? (text => theme.style(text, { bg: accent })) },
+    { text: " ".repeat(cells - filled), paint: text => theme.style(text, { bg: contextTrack }) },
+    { text: "]", paint: punctuation }, { text: " " }, ...readout,
+  ];
 }
 
-function location(theme: Theme, cwd: string, branch: string | null, dirty: boolean): string {
+function location(cwd: string, branch: string | null, dirty: boolean, cwdPaint: Paint, branchPaint: Paint): Field {
   const absolute = resolve(cwd);
   const fromHome = relative(homedir(), absolute);
   const insideHome = fromHome !== ".." && !fromHome.startsWith(`..${sep}`) && !isAbsolute(fromHome);
-  const path = insideHome ? (fromHome ? `~${sep}${fromHome}` : "~") : absolute;
-  if (!branch) return theme.style(replaceControlCharacters(path), { fg: white });
-  const branchLabel = theme.style(replaceControlCharacters(branch) + (dirty ? "*" : ""), { fg: magenta });
+  const path = replaceControlCharacters(insideHome ? (fromHome ? `~${sep}${fromHome}` : "~") : absolute);
+  if (!branch || branch === "detached") {
+    const field: Field = [{ text: path, paint: cwdPaint }];
+    if (branch) field.push({ text: " " }, { text: branch + (dirty ? "*" : ""), paint: branchPaint });
+    return field;
+  }
+
+  const name = replaceControlCharacters(branch);
   const directory = basename(path);
-  if (branch !== "detached" && directory.length > branch.length + 1 && directory.endsWith(`.${branch}`)) {
-    const prefix = path.slice(0, -branch.length);
-    return theme.style(replaceControlCharacters(prefix), { fg: white }) + branchLabel;
+  const embedded = directory.length > name.length + 1 && directory.endsWith(`.${name}`);
+  const prefix = embedded ? path.slice(0, -name.length) : path;
+  const parts: Field = [];
+  let start = 0;
+  // Highlight branch names at component or worktree-name boundaries, including in ancestor directories.
+  const boundary = (char: string | undefined) => !char || char === sep || "._-".includes(char);
+  for (let i = prefix.indexOf(name); i >= 0; i = prefix.indexOf(name, i + name.length)) {
+    if (!boundary(prefix[i - 1]) || !boundary(prefix[i + name.length])) continue;
+    parts.push({ text: prefix.slice(start, i), paint: cwdPaint }, { text: name, paint: branchPaint });
+    start = i + name.length;
   }
-  const coloredPath = theme.style(replaceControlCharacters(path), { fg: white });
-  return `${coloredPath} ${branchLabel}`;
-}
-
-function alignedRows(label: string, fields: string[], width: number): string[] {
-  const rows = wrapTextWithAnsi(label, width);
-  let left = rows.pop() ?? "";
-  let right = "";
-
-  function finishRow() {
-    const padding = right ? Math.max(0, width - visibleWidth(left) - visibleWidth(right)) : 0;
-    rows.push(left + " ".repeat(padding) + right);
-    left = "";
-    right = "";
-  }
-
-  for (const field of fields) {
-    for (const part of wrapTextWithAnsi(field, width)) {
-      const candidate = right ? `${right}  ${part}` : part;
-      const available = left ? width - visibleWidth(left) - 2 : width;
-      if (visibleWidth(candidate) > available && (left || right)) {
-        finishRow();
-        right = part;
-      } else {
-        right = candidate;
-      }
-    }
-  }
-  if (left || right) finishRow();
-  return rows;
+  if (start < prefix.length) parts.push({ text: prefix.slice(start), paint: cwdPaint });
+  if (!embedded) parts.push({ text: " " });
+  parts.push({ text: name + (dirty ? "*" : ""), paint: branchPaint });
+  return parts;
 }
 
 export default function footer(pi: ExtensionAPI) {
+  const path = join(getAgentDir(), "pi-tui-edb-colors.json");
+  const itemsPath = join(getAgentDir(), "pi-tui-edb-footer.json");
+  let rules: ColorRule[] = [];
+  let items: ItemStyles = {};
+  let statusKeys: () => string[] = () => [];
+  async function openItems(ui: ExtensionUIContext) {
+    try {
+      await configureItems(ui, itemsPath, statusKeys, updated => { items = updated; });
+    } catch (error) {
+      ui.notify(`Could not configure footer colors in ${itemsPath}. ${error}`, "error");
+    }
+  }
+  pi.registerCommand("footer-colors", {
+    description: "Configure colors and shimmer for individual footer items across all models",
+    async handler(_args, ctx) {
+      if (ctx.mode === "tui") await openItems(ctx.ui);
+    },
+  });
+  pi.registerCommand("model-colors", {
+    description: "Configure model and thinking-level color rules",
+    async handler(_args, ctx) {
+      if (ctx.mode !== "tui") return;
+      try {
+        await configureColors(ctx.ui, path, updated => { rules = updated; }, () => openItems(ctx.ui));
+      } catch (error) {
+        ctx.ui.notify(`Could not configure model colors in ${path}. ${error}`, "error");
+      }
+    },
+  });
   pi.on("session_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
-
-    installPrompt(ctx.ui, () => modelColors(ctx.model?.id, pi.getThinkingLevel()).thinking);
+    try {
+      rules = readColorRules(path);
+    } catch (error) {
+      ctx.ui.notify(`Could not load model colors from ${path}. ${error}`, "error");
+    }
+    try {
+      items = readItemStyles(itemsPath);
+    } catch (error) {
+      ctx.ui.notify(`Could not load footer colors from ${itemsPath}. ${error}`, "error");
+    }
+    const animation = new Shimmer();
+    installPrompt(ctx.ui, () => items.border
+      ? { thinking: parseColor(items.border.color), shimmer: items.border.shimmer }
+      : modelColors(rules, ctx.model?.id, pi.getThinkingLevel()), undefined, animation);
     ctx.ui.setFooter((tui, theme, footerData) => {
+      statusKeys = () => [...footerData.getExtensionStatuses().keys()];
+      function colorPaint(color: Color, shimmer: boolean, background = false): Paint {
+        if (shimmer) return (text, column) => animation.painter(tui, theme, color, background)(text, column);
+        return text => theme.style(text, background ? { bg: color } : { fg: color });
+      }
+      function itemPaint(key: string, background = false) {
+        const item = items[key];
+        return item && colorPaint(parseColor(item.color), item.shimmer, background);
+      }
       let dirty = false;
       let enabledMcpServers: string | undefined;
       let checking = false;
@@ -129,7 +163,10 @@ export default function footer(pi: ExtensionAPI) {
         clearInterval(timer);
         lifetime.abort();
       }
-      const offShutdown = pi.on("session_shutdown", stopPolling);
+      const offShutdown = pi.on("session_shutdown", () => {
+        animation.stop();
+        stopPolling();
+      });
       const offBranch = footerData.onBranchChange(() => {
         void refreshStatus();
         tui.requestRender();
@@ -163,31 +200,39 @@ export default function footer(pi: ExtensionAPI) {
             };
           }
 
-          const cwd = location(theme, ctx.cwd, footerData.getGitBranch(), dirty);
+          const cwd = location(ctx.cwd, footerData.getGitBranch(), dirty,
+            itemPaint("cwd") ?? colorPaint(white, false), itemPaint("branch") ?? colorPaint(magenta, false));
+          const usageKeys = ["input", "output", "cost"];
           const usage = [
-            contextGauge(theme, cached.context, model?.contextWindow, width),
-            ...cached.fields.map(field => theme.fg("muted", field)),
+            contextGauge(theme, cached.context, model?.contextWindow, width, itemPaint("context"), itemPaint("context", true)),
+            ...cached.fields.map((text, index): Field => [{ text, paint: itemPaint(usageKeys[index]) ?? (part => theme.fg("muted", part)) }]),
           ];
 
-          let modelLabel = "no model";
+          let modelLabel: Field = [{ text: "no model", paint: itemPaint("model") }];
           if (model) {
             const level = pi.getThinkingLevel();
-            const colors = modelColors(model.id, level);
-            modelLabel = theme.style(replaceControlCharacters(model.id), { fg: colors.name });
-            modelLabel += "  " + theme.style(level, { fg: colors.thinking });
+            const colors = modelColors(rules, model.id, level);
+            modelLabel = [
+              { text: replaceControlCharacters(model.id), paint: itemPaint("model") ?? colorPaint(colors.name, colors.shimmer) },
+              { text: "  " }, { text: level, paint: itemPaint("thinking") ?? colorPaint(colors.thinking, colors.shimmer) },
+            ];
           }
           const extensionStatuses = footerData.getExtensionStatuses();
           if (!extensionStatuses.has("mcp")) enabledMcpServers = undefined;
-          const statuses: string[] = [];
+          const statuses: Field[] = [];
           for (const [key, value] of extensionStatuses) {
             if (key === "mcp") {
               const status = stripTerminalSequences(value);
               // Full mode reports the enabled count first. Compact mode reports connected/enabled.
               const match = status.match(/\bMCP:\s*(\d+)\b/) ?? status.match(/\bMCP\s+\d+\/(\d+)\b/);
               if (match) enabledMcpServers = match[1];
-              if (enabledMcpServers !== undefined) statuses.push(theme.fg("accent", `MCP: ${enabledMcpServers}`));
+              if (enabledMcpServers !== undefined) statuses.push([{
+                text: `MCP: ${enabledMcpServers}`, paint: itemPaint("status:mcp") ?? (part => theme.fg("accent", part)),
+              }]);
             } else if (key !== "mcp-auth") {
-              statuses.push(value.replace(/[\r\n\t]+/g, " "));
+              const paint = itemPaint(statusItem(key));
+              const text = (paint ? stripTerminalSequences(value) : value).replace(/[\r\n\t]+/g, " ");
+              statuses.push([{ text, paint }]);
             }
           }
           const lines = [...alignedRows(modelLabel, usage, width), ...alignedRows(cwd, statuses, width)];
