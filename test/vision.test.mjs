@@ -8,11 +8,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { configureModel, readModel } from "../vision/settings.ts";
+import { configureModel, readModel } from "../extensions/vision-fallback/settings.ts";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4zwAE/xkgFAAb8gP91pbyKwAAAABJRU5ErkJggg==", "base64");
 const cli = fileURLToPath(new URL("bundle/cli.js", import.meta.resolve("@earendil-works/pi-coding-agent")));
-const extension = fileURLToPath(new URL("../index.ts", import.meta.url));
+const extension = fileURLToPath(new URL("../extensions/vision-fallback/index.ts", import.meta.url));
 
 test("the picker persists an available vision model, supports cancellation and disables cleanly", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-vision-config-"));

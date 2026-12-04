@@ -1,6 +1,6 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { parseColor, replaceControlCharacters } from "@earendil-works/pi-tui";
-import { readConfig, saveConfig } from "./color-config.ts";
+import { readConfig, saveConfig } from "../../lib/config.ts";
 
 export interface ColorRule {
   model: string;

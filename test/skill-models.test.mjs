@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { RpcClient } from "@earendil-works/pi-coding-agent";
-import { configureSkillModel } from "../skill-model-settings.ts";
+import { configureSkillModel } from "../extensions/skill-models/settings.ts";
 
 test("the picker lists skills before models and only saves a confirmed change", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-skill-picker-"));
@@ -94,7 +94,7 @@ test("Pi runs explicit and queued skills on their pinned model and restores the 
     cliPath: fileURLToPath(new URL("bundle/cli.js", import.meta.resolve("@earendil-works/pi-coding-agent"))),
     cwd: dir, env: { PI_CODING_AGENT_DIR: dir, PI_OFFLINE: "1" }, model: "local/regular",
     args: ["--no-session", "--no-extensions", "--no-mcp", "--no-context-files", "--no-tools",
-      "-e", fileURLToPath(new URL("../index.ts", import.meta.url))],
+      "-e", fileURLToPath(new URL("../", import.meta.url))],
   });
   t.after(() => client.stop());
   await client.start();

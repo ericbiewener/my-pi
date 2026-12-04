@@ -6,10 +6,10 @@ import { join } from "node:path";
 import test from "node:test";
 import { promisify } from "node:util";
 import { parseColor, sliceByColumn, stripTerminalSequences, styleText, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import footer from "../index.ts";
-import { readColorRules, saveColorRules } from "../model-colors.ts";
-import { readWorkingConfig, installWorking } from "../working.ts";
-import { usageFields } from "../usage.ts";
+import footer from "../extensions/tui/index.ts";
+import { readColorRules, saveColorRules } from "../extensions/tui/model-colors.ts";
+import { readWorkingConfig, installWorking } from "../extensions/tui/working.ts";
+import { usageFields } from "../extensions/tui/usage.ts";
 
 test.beforeEach(async t => {
   const previous = process.env.PI_CODING_AGENT_DIR;

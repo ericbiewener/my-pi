@@ -1,6 +1,6 @@
 import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
 import { parseColor, replaceControlCharacters } from "@earendil-works/pi-tui";
-import { readConfig, saveConfig } from "./color-config.ts";
+import { readConfig, saveConfig } from "../../lib/config.ts";
 import { pickColor } from "./color-settings.ts";
 import { isHexColor, isPattern } from "./model-colors.ts";
 

@@ -8,5 +8,5 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["*.ts", "vision/*.ts"]
+  "include": ["extensions/**/*.ts", "lib/**/*.ts"]
 }

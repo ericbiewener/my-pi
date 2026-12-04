@@ -1,12 +1,16 @@
 {
   "name": "my-pi",
   "version": "1.0.0",
-  "description": "Personal Pi extension for the footer and prompt, per-skill models, and image analysis.",
+  "description": "Personal Pi extensions for the footer and prompt, per-skill models, and image analysis.",
   "type": "module",
   "pi": {
-    "extensions": ["./index.ts"]
+    "extensions": [
+      "./extensions/skill-models/index.ts",
+      "./extensions/vision-fallback/index.ts",
+      "./extensions/tui/index.ts"
+    ]
   },
-  "files": ["index.ts", "color-config.ts", "color-settings.ts", "footer-items.ts", "footer-layout.ts", "model-colors.ts", "prompt.ts", "shimmer.ts", "skill-models.ts", "skill-model-settings.ts", "usage.ts", "vision/", "working.ts"],
+  "files": ["extensions/", "lib/"],
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "typecheck": "tsc --noEmit"
@@ -14,13 +18,6 @@
   "keywords": ["pi-package", "pi-extension"],
   "author": "",
   "license": "ISC",
-  "devEngines": {
-    "packageManager": {
-      "name": "pnpm",
-      "version": "12.25.1",
-      "onFail": "download"
-    }
-  },
   "packageManager": "pnpm@12.25.1",
   "peerDependencies": {
     "@earendil-works/pi-ai": "^1.7.0",

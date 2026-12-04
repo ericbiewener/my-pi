@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { getAgentDir, parseSkillBlock, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { readConfig } from "./color-config.ts";
+import { readConfig } from "../../lib/config.ts";
 
 type Model = NonNullable<ExtensionContext["model"]>;
 
@@ -22,7 +22,7 @@ function report(ctx: ExtensionContext, message: string) {
   else ctx.ui.notify(message, "error");
 }
 
-export function installSkillModels(pi: ExtensionAPI) {
+export default function skillModels(pi: ExtensionAPI) {
   const configPath = join(getAgentDir(), "my-pi.json");
   let restore: { model: Model; thinking: ReturnType<typeof pi.getThinkingLevel>; target: Model } | undefined;
   let turnModel: Model | undefined;
@@ -47,7 +47,7 @@ export function installSkillModels(pi: ExtensionAPI) {
     async handler(_args, ctx) {
       if (!ctx.hasUI) return report(ctx, `Open /skill-models in Pi or edit ${configPath}.`);
       try {
-        const { configureSkillModel } = await import("./skill-model-settings.ts");
+        const { configureSkillModel } = await import("./settings.ts");
         await configureSkillModel(pi, ctx, configPath);
       } catch (error) {
         report(ctx, `Could not configure skill models in ${configPath}. ${error}`);

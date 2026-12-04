@@ -1,5 +1,5 @@
 import type { ExtensionUIContext, WorkingIndicatorOptions } from "@earendil-works/pi-coding-agent";
-import { readConfig } from "./color-config.ts";
+import { readConfig } from "../../lib/config.ts";
 
 export interface WorkingConfig {
   /** Hide the spinner glyph during turns (row and message remain). */

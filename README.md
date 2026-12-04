@@ -1,6 +1,26 @@
 # my-pi
 
-A personal TypeScript extension for Pi with per-skill model selection, vision fallback for text-only models, and a two-row footer. The first row pairs the model and thinking level with right-aligned context usage and session totals. The second pairs the checkout with right-aligned extension statuses.
+One Pi package with three independently selectable extensions.
+
+| Extension | What it does |
+| --- | --- |
+| [tui](extensions/tui/) | Customizes the prompt, working indicator, and two-row footer |
+| [skill-models](extensions/skill-models/) | Pins a model to a skill and restores the session model afterward |
+| [vision-fallback](extensions/vision-fallback/) | Lets text-only models use a vision model to analyze images |
+
+## Install
+
+```sh
+pi install git:github.com/ericbiewener/my-pi
+```
+
+All three extensions load by default. Run `pi config` to enable or disable them individually. Restart Pi or run `/reload` to apply changes. If you use pi-open-tui too, keep this package after it in Pi's package list and leave pi-open-tui's “Footer in editor border” option off.
+
+To try the package from a checkout for one session, run `pnpm install`, then `pi --no-extensions -e .`. To try a single extension, pass its entry point, for example `pi --no-extensions -e ./extensions/tui/index.ts`. Use `pi install .` to load the checkout in regular sessions while developing.
+
+## Footer and prompt
+
+The first footer row pairs the model and thinking level with right-aligned context usage and session totals. The second pairs the checkout with right-aligned extension statuses.
 
 By default, the rounded prompt border follows the thinking level’s color. The prompt has one cell of horizontal padding on each side. Pi’s spinner and working message appear in the upper-left edge during a turn. In fullscreen, click `[Copy]` on the lower-right edge to copy the current draft. A ✅ appears for one second after a successful copy.
 
@@ -10,17 +30,6 @@ For a fading `Working` label, set `"indicatorHidden": true` in `~/.pi/agent/pi-t
 claude-sonnet-4-5  high             [██░░░░░░░░░░] 14.3% · 39k/272k  ↑ 12.4K  ↓ 3.1K  $0.084
 ~/Repos/Work/opal-ai.topic*                                      clm 39k / 272k · r0  MCP: 0
 ```
-
-## Try it
-
-From the checkout, install the dependencies and launch Pi to try the extension for one session.
-
-```sh
-pnpm install
-pi --no-extensions -e ./index.ts
-```
-
-To enable it in your regular Pi sessions, run `pi install .` here, then restart Pi or run `/reload`. Pi loads the TypeScript directly. If you use pi-open-tui too, keep this package after it in Pi's package list and leave pi-open-tui's “Footer in editor border” option off.
 
 ## Pin a model to a skill
 
@@ -51,7 +60,7 @@ Run `/vision-model` to choose an image-capable model and its thinking level. Pas
 | `/vision-model status` | Show the configured fallback |
 | `/vision-model off` | Disable fallback |
 
-The selection is stored in `pi-vision-fallback.json` in your Pi agent directory. Successful analyses are cached in the session for later turns and resumes. The combined extension reads the same settings and cached analyses as the standalone vision fallback.
+The selection is stored in `pi-vision-fallback.json` in your Pi agent directory. Successful analyses are cached in the session for later turns and resumes.
 
 ## Configure model colors
 

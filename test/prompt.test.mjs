@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { CustomEditor } from "@earendil-works/pi-coding-agent";
 import { CombinedAutocompleteProvider, CURSOR_MARKER, KeybindingsManager, parseColor, stripTerminalSequences, styleText, TUI_KEYBINDINGS, visibleWidth } from "@earendil-works/pi-tui";
-import { installPrompt } from "../prompt.ts";
+import { installPrompt } from "../extensions/tui/prompt.ts";
 
 const tui = { mode: "fullscreen", terminal: { rows: 24 }, requestRender() {} };
 const theme = { borderColor: text => `\x1b[35m${text}\x1b[39m` };

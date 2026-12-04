@@ -1,6 +1,6 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { saveConfig } from "./color-config.ts";
-import { readSkillModelConfig } from "./skill-models.ts";
+import { saveConfig } from "../../lib/config.ts";
+import { readSkillModelConfig } from "./index.ts";
 
 export async function configureSkillModel(pi: ExtensionAPI, ctx: ExtensionContext, path: string) {
   const skills = pi.getCommands().filter(command => command.source === "skill")
