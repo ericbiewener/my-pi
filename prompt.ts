@@ -1,5 +1,5 @@
 import { copyToClipboard, CustomEditor, type ExtensionUIContext } from "@earendil-works/pi-coding-agent";
-import { type Color, type EditorComponent, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { type Color, Editor, type EditorComponent, stripTerminalSequences, truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
 import { Shimmer } from "./shimmer.ts";
 
 const copyLabel = "[Copy]";
@@ -11,6 +11,18 @@ export function installPrompt(ui: ExtensionUIContext, getModelColors: () => { th
   ui.setEditorComponent((tui, theme, keybindings) => {
     const editor: EditorComponent = previous?.(tui, theme, keybindings)
       ?? new CustomEditor(tui, theme, keybindings, { embedWorkingStatus: true });
+    if (editor instanceof Editor) {
+      const handleInput = editor.handleInput.bind(editor);
+      editor.handleInput = data => {
+        // CustomEditor checks follow-up first. Give an open menu Pi's native Tab behavior.
+        if (editor.isShowingAutocomplete() && keybindings.matches(data, "tui.input.tab")
+            && keybindings.matches(data, "app.message.followUp")) {
+          Editor.prototype.handleInput.call(editor, data);
+          return;
+        }
+        handleInput(data);
+      };
+    }
     if (!editor.borderColor) return editor;
     if ("setWorkingStatusIndicator" in editor) Object.assign(editor, { embedWorkingStatus: true });
     const setPaddingX = editor.setPaddingX?.bind(editor);

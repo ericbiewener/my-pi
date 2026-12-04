@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { CustomEditor } from "@earendil-works/pi-coding-agent";
-import { CURSOR_MARKER, parseColor, stripTerminalSequences, styleText, visibleWidth } from "@earendil-works/pi-tui";
+import { CombinedAutocompleteProvider, CURSOR_MARKER, KeybindingsManager, parseColor, stripTerminalSequences, styleText, TUI_KEYBINDINGS, visibleWidth } from "@earendil-works/pi-tui";
 import { installPrompt } from "../prompt.ts";
 
 const tui = { mode: "fullscreen", terminal: { rows: 24 }, requestRender() {} };
@@ -9,19 +9,47 @@ const theme = { borderColor: text => `\x1b[35m${text}\x1b[39m` };
 const keybindings = { matches: () => false };
 const plain = rows => rows.map(stripTerminalSequences);
 
-function mount(previous, copyDraft) {
+function mount(previous, copyDraft, bindings = keybindings) {
   let editor;
   const state = { color: parseColor("#83cf86"), shimmer: false };
   installPrompt({
     theme: { style: (text, style) => styleText(text, style, "truecolor"), fg: (_, text) => text },
     getEditorComponent: () => previous,
     setEditorComponent: factory => {
-      editor = factory(tui, theme, keybindings);
+      editor = factory(tui, theme, bindings);
       editor.setPaddingX?.(0); // Pi reapplies its saved setting after mounting.
     },
   }, () => ({ thinking: state.color, shimmer: state.shimmer }), copyDraft);
   return { editor, state };
 }
+
+test("Tab accepts the highlighted completion before the follow-up binding", async t => {
+  const bindings = new KeybindingsManager({
+    ...TUI_KEYBINDINGS,
+    "app.message.followUp": { defaultKeys: "tab" },
+  });
+  const { editor } = mount(undefined, undefined, bindings);
+  const queued = [];
+  const submitted = [];
+  editor.onAction("app.message.followUp", () => queued.push(editor.getText()));
+  editor.onSubmit = text => submitted.push(text);
+  editor.setAutocompleteProvider(new CombinedAutocompleteProvider([{ name: "hotkeys" }], process.cwd()));
+  for (const char of "/hotk") editor.handleInput(char);
+  await t.waitFor(() => assert.ok(editor.isShowingAutocomplete()));
+
+  editor.handleInput("\t");
+  assert.equal(editor.getText(), "/hotkeys ");
+  assert.equal(editor.isShowingAutocomplete(), false);
+  assert.deepEqual(queued, []);
+  assert.deepEqual(submitted, []);
+
+  editor.setText("follow up");
+  editor.handleInput("\t");
+  assert.deepEqual(queued, ["follow up"]);
+  editor.setText("ordinary draft");
+  editor.handleInput("\r");
+  assert.deepEqual(submitted, ["ordinary draft"]);
+});
 
 test("rounded prompt follows the current color and preserves literal rules, blank lines, and the cursor", () => {
   const { editor, state } = mount();
