@@ -4,6 +4,8 @@ A personal TypeScript extension for Pi with per-skill model selection, vision fa
 
 By default, the rounded prompt border follows the thinking level’s color. The prompt has one cell of horizontal padding on each side. Pi’s spinner and working message appear in the upper-left edge during a turn. In fullscreen, click `[Copy]` on the lower-right edge to copy the current draft. A ✅ appears for one second after a successful copy.
 
+For a fading `Working` label, set `"indicatorHidden": true` in `~/.pi/agent/pi-tui-edb-working.json` and run `/reload`. This hides the spinner and pulses the label in the prompt border’s color.
+
 ```text
 claude-sonnet-4-5  high             [██░░░░░░░░░░] 14.3% · 39k/272k  ↑ 12.4K  ↓ 3.1K  $0.084
 ~/Repos/Work/opal-ai.topic*                                      clm 39k / 272k · r0  MCP: 0

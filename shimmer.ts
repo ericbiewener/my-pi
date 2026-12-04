@@ -16,8 +16,8 @@ export class Shimmer {
     this.timer = undefined;
   }
 
-  painter(tui: TUI, theme: Theme, color: Color, background = false) {
-    // Either visible component can request the next frame. Both paint the same frame until it fires.
+  private currentFrame(tui: TUI) {
+    // Visible animations share one redraw. A hidden animation stops requesting frames.
     if (!this.timer) {
       this.timer = setTimeout(() => {
         this.timer = undefined;
@@ -26,7 +26,17 @@ export class Shimmer {
       }, 80);
       this.timer.unref();
     }
+    return this.frame;
+  }
 
+  pulse(tui: TUI, theme: Theme, color: Color): Color {
+    const phase = 2 * Math.PI * this.currentFrame(tui) / period;
+    const fade = 0.35 * (1 - Math.cos(phase));
+    return mixColors(color, theme.appearance === "light" ? white : black, fade, "srgb");
+  }
+
+  painter(tui: TUI, theme: Theme, color: Color, background = false) {
+    const offset = period - this.currentFrame(tui);
     const hex = colorToHex(color);
     let shades = this.palettes.get(hex);
     if (!shades) {
@@ -36,7 +46,6 @@ export class Shimmer {
       });
       this.palettes.set(hex, shades);
     }
-    const offset = period - this.frame;
     return (text: string, column = 0) => {
       let result = "";
       for (const { segment } of graphemes.segment(text)) {

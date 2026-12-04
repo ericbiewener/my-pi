@@ -5,6 +5,8 @@ import { Shimmer } from "./shimmer.ts";
 const copyLabel = "[Copy]";
 const copiedLabel = "  ✅  "; // Center the two-cell checkmark in the same six-cell button.
 const copySpace = copyLabel.length + 3; // A space on each side, then one stroke before the corner.
+const statusPrefix = "╭── ";
+const workingLabel = "Working";
 
 export function installPrompt(ui: ExtensionUIContext, getModelColors: () => { thinking: Color; shimmer: boolean }, copyDraft = copyToClipboard, animation = new Shimmer()) {
   const previous = ui.getEditorComponent();
@@ -86,7 +88,7 @@ export function installPrompt(ui: ExtensionUIContext, getModelColors: () => { th
       const paintShimmer = shimmer ? animation.painter(tui, ui.theme, color) : undefined;
       function paintBorder(text: string, column = 0) {
         if (!paintShimmer) return paint(text);
-        // Keep Pi's embedded working status and scroll hints in the base color.
+        // Only the border strokes shimmer.
         return text.replace(/([─│╭╮╰╯]+)|[^─│╭╮╰╯]+/gu, (part, strokes) => {
           const styled = strokes ? paintShimmer(part, column) : paint(part);
           column += visibleWidth(part);
@@ -103,8 +105,13 @@ export function installPrompt(ui: ExtensionUIContext, getModelColors: () => { th
       } else lower = paintBorder("╰" + edge + "╯");
 
       return rows.map((line, index) => {
-        // Pi supplies the live spinner, working message and scroll hints in its edge rows.
-        if (index === 0) return paintBorder("╭" + stripTerminalSequences(line) + "╮");
+        if (index === 0) {
+          const top = "╭" + stripTerminalSequences(line) + "╮";
+          if (!top.startsWith(statusPrefix + workingLabel + " ")) return paintBorder(top);
+          const end = statusPrefix.length + workingLabel.length;
+          const label = ui.theme.style(workingLabel, { fg: animation.pulse(tui, ui.theme, color) });
+          return paintBorder(statusPrefix) + label + paintBorder(top.slice(end), end);
+        }
         if (index === bottom) return lower;
         const content = truncateToWidth(line, innerWidth, "", true);
         return index < bottom ? paintBorder("│") + content + paintBorder("│", width - 1) : " " + content + " ";

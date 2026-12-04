@@ -138,6 +138,36 @@ test("native animated working status occupies the upper-left border, then clears
   assert.equal(plain(editor.render(40))[0], "╭" + "─".repeat(38) + "╮");
 });
 
+test("spinner-free Working fades out and back while the rest of the prompt stays steady", t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { editor } = mount();
+  editor.setText("Working"); // The same word in the draft must keep its own style.
+  editor.setWorkingStatusIndicator({
+    renderInBorder: () => "Working",
+    renderSpinnerInBorder: () => "",
+  });
+  const first = editor.render(40);
+  assert.ok(plain(first)[0].startsWith("╭── Working ─"));
+  const frames = new Set();
+  for (let frame = 1; frame <= 40; frame++) {
+    t.mock.timers.tick(80);
+    const rows = editor.render(40);
+    const labelColor = /\x1b\[38;2;[\d;]+m(?=Working)/;
+    frames.add(rows[0].match(labelColor)[0]);
+    assert.equal(rows[0].replace(labelColor, ""), first[0].replace(labelColor, ""));
+    assert.deepEqual(rows.slice(1), first.slice(1));
+    if (frame === 20) assert.notEqual(rows[0], first[0]);
+    if (frame === 40) assert.equal(rows[0], first[0]);
+  }
+  assert.ok(frames.size > 10);
+  editor.setWorkingStatusIndicator(undefined);
+  t.mock.timers.tick(80);
+  const redraw = t.mock.method(tui, "requestRender");
+  assert.equal(plain(editor.render(40))[0], "╭" + "─".repeat(38) + "╮");
+  t.mock.timers.tick(1000);
+  assert.equal(redraw.mock.callCount(), 0);
+});
+
 test("fullscreen Copy button copies the expanded draft and briefly confirms success", async t => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const redraw = t.mock.method(tui, "requestRender");
