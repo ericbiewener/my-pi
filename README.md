@@ -1,6 +1,6 @@
-# pi-tui-edb
+# my-pi
 
-A TypeScript footer extension for Pi 1.7. The first row pairs the model and thinking level with right-aligned context usage and session totals. The second pairs the checkout with right-aligned extension statuses.
+A personal TypeScript extension for Pi with per-skill model selection, vision fallback for text-only models, and a two-row footer. The first row pairs the model and thinking level with right-aligned context usage and session totals. The second pairs the checkout with right-aligned extension statuses.
 
 By default, the rounded prompt border follows the thinking level’s color. The prompt has one cell of horizontal padding on each side. Pi’s spinner and working message appear in the upper-left edge during a turn. In fullscreen, click `[Copy]` on the lower-right edge to copy the current draft. A ✅ appears for one second after a successful copy.
 
@@ -11,7 +11,7 @@ claude-sonnet-4-5  high             [██░░░░░░░░░░] 14.3%
 
 ## Try it
 
-From the checkout, install the dependencies and launch Pi to try the footer for one session.
+From the checkout, install the dependencies and launch Pi to try the extension for one session.
 
 ```sh
 pnpm install
@@ -19,6 +19,36 @@ pi --no-extensions -e ./index.ts
 ```
 
 To enable it in your regular Pi sessions, run `pi install .` here, then restart Pi or run `/reload`. Pi loads the TypeScript directly. If you use pi-open-tui too, keep this package after it in Pi's package list and leave pi-open-tui's “Footer in editor border” option off.
+
+## Pin a model to a skill
+
+Add a `model` field to the skill's existing `SKILL.md` frontmatter. Use the exact provider and model ID from `pi --list-models`.
+
+```yaml
+---
+name: basic-review
+description: Perform a basic review of a branch
+disable-model-invocation: true
+model: anthropic/claude-sonnet-4-6
+---
+```
+
+Run `/skill:basic-review` as usual, optionally followed by instructions. Pi uses the specified model from the skill's first request. After the run settles, including after cancellation, the extension restores the previous model and thinking level. If you select another model yourself during the run, that selection takes precedence.
+
+Pins apply to explicit skill commands, including queued commands when Pi delivers them. A plain-language request that leads the model to read a skill follows Pi's normal model selection. A missing model or credentials stops the pinned command with an error. You can change or remove a pin in an already-discovered skill between invocations.
+
+## Use vision fallback with a text-only model
+
+Run `/vision-model` to choose an image-capable model and its thinking level. Paste a screenshot, attach one on the CLI, or ask Pi to read an image. The vision model receives the images and your question together. Your text-only model gets the findings and continues the task. An image-capable primary model receives the original images directly.
+
+| Command | Action |
+| --- | --- |
+| `/vision-model provider/model-id` | Use the provider's default thinking level |
+| `/vision-model provider/model-id high` | Use a supported thinking level for image analysis |
+| `/vision-model status` | Show the configured fallback |
+| `/vision-model off` | Disable fallback |
+
+The selection is stored in `pi-vision-fallback.json` in your Pi agent directory. Successful analyses are cached in the session for later turns and resumes. The combined extension reads the same settings and cached analyses as the standalone vision fallback.
 
 ## Configure model colors
 

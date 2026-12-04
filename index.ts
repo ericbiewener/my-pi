@@ -11,6 +11,8 @@ import { configureColors } from "./color-settings.ts";
 import { type ColorRule, modelColors, readColorRules } from "./model-colors.ts";
 import { alignedRows, type Field, type Paint } from "./footer-layout.ts";
 import { configureItems, readItemStyles, statusItem, type ItemStyles } from "./footer-items.ts";
+import { installSkillModels } from "./skill-models.ts";
+import installVisionFallback from "./vision/index.ts";
 
 const white = parseColor("#ffffff");
 const magenta = parseColor("#cda1fa");
@@ -77,7 +79,9 @@ function location(cwd: string, branch: string | null, dirty: boolean, cwdPaint: 
   return parts;
 }
 
-export default function footer(pi: ExtensionAPI) {
+export default function extension(pi: ExtensionAPI) {
+  installSkillModels(pi);
+  installVisionFallback(pi);
   const path = join(getAgentDir(), "pi-tui-edb-colors.json");
   const itemsPath = join(getAgentDir(), "pi-tui-edb-footer.json");
   let rules: ColorRule[] = [];

@@ -1,12 +1,12 @@
 {
-  "name": "pi-tui-edb",
+  "name": "my-pi",
   "version": "1.0.0",
-  "description": "A worktree-aware Pi footer with model, context, and session token usage.",
+  "description": "Personal Pi extension for the footer and prompt, per-skill models, and image analysis.",
   "type": "module",
   "pi": {
     "extensions": ["./index.ts"]
   },
-  "files": ["index.ts", "color-config.ts", "color-settings.ts", "footer-items.ts", "footer-layout.ts", "model-colors.ts", "prompt.ts", "shimmer.ts", "usage.ts"],
+  "files": ["index.ts", "color-config.ts", "color-settings.ts", "footer-items.ts", "footer-layout.ts", "model-colors.ts", "prompt.ts", "shimmer.ts", "skill-models.ts", "usage.ts", "vision/"],
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "typecheck": "tsc --noEmit"
@@ -23,10 +23,12 @@
   },
   "packageManager": "pnpm@12.25.1",
   "peerDependencies": {
+    "@earendil-works/pi-ai": "^1.7.0",
     "@earendil-works/pi-coding-agent": "*",
     "@earendil-works/pi-tui": "*"
   },
   "devDependencies": {
+    "@earendil-works/pi-ai": "1.7.0",
     "@earendil-works/pi-coding-agent": "1.7.0",
     "@earendil-works/pi-tui": "1.7.0",
     "@types/node": "^22.20.7",
