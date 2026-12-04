@@ -11,6 +11,7 @@ import { configureColors } from "./color-settings.ts";
 import { type ColorRule, modelColors, readColorRules } from "./model-colors.ts";
 import { alignedRows, type Field, type Paint } from "./footer-layout.ts";
 import { configureItems, readItemStyles, statusItem, type ItemStyles } from "./footer-items.ts";
+import { installWorking, readWorkingConfig, type WorkingConfig } from "./working.ts";
 import { installSkillModels } from "./skill-models.ts";
 import installVisionFallback from "./vision/index.ts";
 
@@ -84,6 +85,7 @@ export default function extension(pi: ExtensionAPI) {
   installVisionFallback(pi);
   const path = join(getAgentDir(), "pi-tui-edb-colors.json");
   const itemsPath = join(getAgentDir(), "pi-tui-edb-footer.json");
+  const workingPath = join(getAgentDir(), "pi-tui-edb-working.json");
   let rules: ColorRule[] = [];
   let items: ItemStyles = {};
   let statusKeys: () => string[] = () => [];
@@ -123,6 +125,13 @@ export default function extension(pi: ExtensionAPI) {
     } catch (error) {
       ctx.ui.notify(`Could not load footer colors from ${itemsPath}. ${error}`, "error");
     }
+    let working: WorkingConfig | undefined;
+    try {
+      working = readWorkingConfig(workingPath);
+    } catch (error) {
+      ctx.ui.notify(`Could not load working indicator settings from ${workingPath}. ${error}`, "error");
+    }
+    installWorking(ctx.ui, working);
     const animation = new Shimmer();
     installPrompt(ctx.ui, () => items.border
       ? { thinking: parseColor(items.border.color), shimmer: items.border.shimmer }

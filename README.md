@@ -22,20 +22,21 @@ To enable it in your regular Pi sessions, run `pi install .` here, then restart 
 
 ## Pin a model to a skill
 
-Add a `model` field to the skill's existing `SKILL.md` frontmatter. Use the exact provider and model ID from `pi --list-models`.
+Run `/skill-models` in Pi. Choose a skill, then choose a model. **Pin current model** saves the displayed provider and model ID, so the skill keeps using it after you switch models or start a new session. **Use session model** clears the pin and follows whichever model is active when you run the skill. Escape cancels either picker. The command loads its settings UI on demand and uses Pi's local registries.
 
-```yaml
----
-name: basic-review
-description: Perform a basic review of a branch
-disable-model-invocation: true
-model: anthropic/claude-sonnet-4-6
----
+The picker saves to `~/.pi/agent/my-pi.json` (or `my-pi.json` in your custom Pi agent directory). You can also edit `skillModels` directly using the exact `provider/model-id` from `pi --list-models`.
+
+```json
+{
+  "skillModels": {
+    "basic-review": "anthropic/claude-sonnet-4-6"
+  }
+}
 ```
 
 Run `/skill:basic-review` as usual, optionally followed by instructions. Pi uses the specified model from the skill's first request. After the run settles, including after cancellation, the extension restores the previous model and thinking level. If you select another model yourself during the run, that selection takes precedence.
 
-Pins apply to explicit skill commands, including queued commands when Pi delivers them. A plain-language request that leads the model to read a skill follows Pi's normal model selection. A missing model or credentials stops the pinned command with an error. You can change or remove a pin in an already-discovered skill between invocations.
+Pins apply to explicit skill commands, including queued commands when Pi delivers them. A plain-language request that leads the model to read a skill follows Pi's normal model selection. A missing model or credentials stops the pinned command with an error. Config edits take effect on the next invocation. Remove a skill's entry to use the session model again.
 
 ## Use vision fallback with a text-only model
 

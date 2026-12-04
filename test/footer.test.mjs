@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { parseColor, sliceByColumn, stripTerminalSequences, styleText, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
 import footer from "../index.ts";
 import { readColorRules, saveColorRules } from "../model-colors.ts";
+import { readWorkingConfig, installWorking } from "../working.ts";
 import { usageFields } from "../usage.ts";
 
 test.beforeEach(async t => {
@@ -32,6 +33,7 @@ function mount(t, cwd, branch, exec = async () => ({ code: 0, stdout: "" })) {
     style: (text, options) => styleText(text, options, "truecolor"), fg: (_, text) => text,
   };
   let component;
+  const calls = {};
   footer({
     registerCommand(name, command) { commands[name] = command; },
     on(event, handler) {
@@ -48,6 +50,8 @@ function mount(t, cwd, branch, exec = async () => ({ code: 0, stdout: "" })) {
       notify(message, type) { notices.push({ message, type }); },
       getEditorComponent() { return this.editorFactory; },
       setEditorComponent(factory) { this.editorFactory = factory; },
+      setWorkingVisible(visible) { calls.setWorkingVisible = visible; },
+      setWorkingIndicator(options) { calls.setWorkingIndicator = options; },
       setFooter(factory) {
         component = factory({ requestRender() {} }, theme, {
           getGitBranch: () => data.branch,
@@ -86,7 +90,7 @@ function mount(t, cwd, branch, exec = async () => ({ code: 0, stdout: "" })) {
   }
   const configure = (...responses) => runSettings("model-colors", responses);
   const footerColors = (...responses) => runSettings("footer-colors", responses);
-  return { component, data, ctx, plain, checkout, statuses, configure, footerColors, notices };
+  return { component, data, ctx, plain, checkout, statuses, configure, footerColors, notices, calls };
 }
 
 test("only an exact suffix of the final directory replaces the separate branch", t => {
@@ -439,4 +443,24 @@ test("session totals display only input, output, and accrued cost", () => {
   ];
   assert.deepEqual(usageFields(entries), ["↑ 50", "↓ 20", "$0.050"]);
   assert.deepEqual(usageFields([]), ["↑ 0", "↓ 0"]);
+});
+
+test("working indicator config hides the indicator glyph or the whole row", async t => {
+  const dir = process.env.PI_CODING_AGENT_DIR;
+  const path = join(dir, "pi-tui-edb-working.json");
+  for (const config of [{ indicatorHidden: true }, { rowHidden: true }, {}]) {
+    await writeFile(path, JSON.stringify(config));
+    const { calls } = mount(t, homedir(), null);
+    if (config.indicatorHidden) assert.deepEqual(calls.setWorkingIndicator, { frames: [] });
+    else assert.equal(calls.setWorkingIndicator, undefined);
+    if (config.rowHidden) assert.equal(calls.setWorkingVisible, false);
+    else assert.equal(calls.setWorkingVisible, undefined);
+  }
+  await rm(path);
+  assert.deepEqual(readWorkingConfig(join(dir, "no-such-file.json")), {});
+  const bad = join(dir, "bad-working.json");
+  await writeFile(bad, JSON.stringify({ indicatorHidden: "yes" }));
+  assert.throws(() => readWorkingConfig(bad), /boolean/);
+  await rm(bad);
+  installWorking({ setWorkingVisible() {}, setWorkingIndicator() {} }, undefined);
 });

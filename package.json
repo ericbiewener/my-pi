@@ -6,7 +6,7 @@
   "pi": {
     "extensions": ["./index.ts"]
   },
-  "files": ["index.ts", "color-config.ts", "color-settings.ts", "footer-items.ts", "footer-layout.ts", "model-colors.ts", "prompt.ts", "shimmer.ts", "skill-models.ts", "usage.ts", "vision/"],
+  "files": ["index.ts", "color-config.ts", "color-settings.ts", "footer-items.ts", "footer-layout.ts", "model-colors.ts", "prompt.ts", "shimmer.ts", "skill-models.ts", "skill-model-settings.ts", "usage.ts", "vision/", "working.ts"],
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "typecheck": "tsc --noEmit"

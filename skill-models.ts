@@ -1,7 +1,21 @@
-import { readFileSync } from "node:fs";
-import { parseFrontmatter, parseSkillBlock, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { join } from "node:path";
+import { getAgentDir, parseSkillBlock, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { readConfig } from "./color-config.ts";
 
 type Model = NonNullable<ExtensionContext["model"]>;
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function readSkillModelConfig(path: string): Record<string, unknown> & { skillModels?: Record<string, unknown> } {
+  const config = readConfig(path, {});
+  if (!isObject(config)) throw new Error(`Expected a JSON object in ${path}.`);
+  if (config.skillModels !== undefined && !isObject(config.skillModels)) {
+    throw new Error(`Expected skillModels in ${path} to map skill names to model IDs.`);
+  }
+  return config;
+}
 
 function report(ctx: ExtensionContext, message: string) {
   if (ctx.mode === "print" || ctx.mode === "json") process.stderr.write(message + "\n");
@@ -9,6 +23,7 @@ function report(ctx: ExtensionContext, message: string) {
 }
 
 export function installSkillModels(pi: ExtensionAPI) {
+  const configPath = join(getAgentDir(), "my-pi.json");
   let restore: { model: Model; thinking: ReturnType<typeof pi.getThinkingLevel>; target: Model } | undefined;
   let turnModel: Model | undefined;
 
@@ -16,15 +31,29 @@ export function installSkillModels(pi: ExtensionAPI) {
     // Use Pi's winning skill, including command-only skills and those from packages.
     const command = pi.getCommands().find(command => command.source === "skill" && command.name === `skill:${name}`);
     if (!command || (location !== undefined && location !== command.sourceInfo.path)) return;
-    const { frontmatter } = parseFrontmatter(readFileSync(command.sourceInfo.path, "utf8"));
-    if (frontmatter.model === undefined) return;
-    const match = typeof frontmatter.model === "string" && /^([^/\s]+)\/(\S+)$/.exec(frontmatter.model);
-    if (!match) throw new Error("Use model: provider/model-id in the skill frontmatter.");
+    const pins = readSkillModelConfig(configPath).skillModels;
+    if (!pins || !Object.hasOwn(pins, name)) return;
+    const pin = pins[name];
+    const match = typeof pin === "string" && /^([^/\s]+)\/(\S+)$/.exec(pin);
+    if (!match) throw new Error(`Use a provider/model-id string for "${name}" in ${configPath}.`);
     const model = ctx.modelRegistry.find(match[1], match[2]);
-    if (!model) throw new Error(`Pi has no model named ${frontmatter.model}.`);
-    if (!ctx.modelRegistry.hasConfiguredAuth(model)) throw new Error(`No credentials configured for ${frontmatter.model}.`);
+    if (!model) throw new Error(`Pi has no model named ${pin}.`);
+    if (!ctx.modelRegistry.hasConfiguredAuth(model)) throw new Error(`No credentials configured for ${pin}.`);
     return model;
   }
+
+  pi.registerCommand("skill-models", {
+    description: "Choose which model runs a skill",
+    async handler(_args, ctx) {
+      if (!ctx.hasUI) return report(ctx, `Open /skill-models in Pi or edit ${configPath}.`);
+      try {
+        const { configureSkillModel } = await import("./skill-model-settings.ts");
+        await configureSkillModel(pi, ctx, configPath);
+      } catch (error) {
+        report(ctx, `Could not configure skill models in ${configPath}. ${error}`);
+      }
+    },
+  });
 
   // Reject an unusable pin before Pi records the prompt or adds it to a queue.
   pi.on("input", (event, ctx) => {
