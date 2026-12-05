@@ -8,9 +8,10 @@
       "./extensions/skill-models/index.ts",
       "./extensions/vision-fallback/index.ts",
       "./extensions/tui/index.ts"
-    ]
+    ],
+    "prompts": ["./prompts/supervise.md"]
   },
-  "files": ["extensions/", "lib/"],
+  "files": ["extensions/", "lib/", "prompts/"],
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "typecheck": "tsc --noEmit"

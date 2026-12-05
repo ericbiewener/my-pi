@@ -1,6 +1,6 @@
 # my-pi
 
-One Pi package with three independently selectable extensions.
+One Pi package with three independently selectable extensions and a `/supervise` prompt.
 
 | Extension | What it does |
 | --- | --- |
@@ -17,6 +17,18 @@ pi install git:github.com/ericbiewener/my-pi
 All three extensions load by default. Run `pi config` to enable or disable them individually. Restart Pi or run `/reload` to apply changes. If you use pi-open-tui too, keep this package after it in Pi's package list and leave pi-open-tui's “Footer in editor border” option off.
 
 To try the package from a checkout for one session, run `pnpm install`, then `pi --no-extensions -e .`. To try a single extension, pass its entry point, for example `pi --no-extensions -e ./extensions/tui/index.ts`. Use `pi install .` to load the checkout in regular sessions while developing.
+
+## Supervise an implementation
+
+Choose Sol or Astra with `/model`, then give it a task.
+
+```text
+/supervise Fix the footer wrapping when the branch name is wider than the terminal.
+```
+
+The current session model sets acceptance criteria and chooses one global worker. It uses `ui-worker` when the result depends on layout, visual fidelity, or interaction in the running interface. This worker exercises the affected view and returns screenshots or a terminal capture for the supervisor to inspect. Other implementation tasks go to `supervised-worker`. The supervisor reviews the changes, checks an edge case, and sends back corrections when needed. Use `/supervise` on its own for a task you have already discussed.
+
+The command requires `pi-subagents` (`pi install npm:pi-subagents`). Configure the workers in `~/.pi/agent/agents/ui-worker.md` and `~/.pi/agent/agents/supervised-worker.md`. Each file defines its model, tools, and implementation instructions. On this setup the directory is linked to `pi/agents/` in the personal dotfiles checkout. [Supervisor prompt](prompts/supervise.md) · [Agent file format](https://github.com/nicobailon/pi-subagents/blob/main/docs/agents.md)
 
 ## Footer and prompt
 
