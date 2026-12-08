@@ -6,11 +6,12 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
 
-test("Pi discovers all three extensions and can enable each one independently", async t => {
+test("Pi discovers the package extensions and can enable each one independently", async t => {
   const dir = await mkdtemp(join(tmpdir(), "my-pi-package-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const source = fileURLToPath(new URL("../", import.meta.url));
   const expected = {
+    "extensions/auto-update/index.ts": [],
     "extensions/tui/index.ts": ["footer-colors", "model-colors"],
     "extensions/skill-models/index.ts": ["skill-models"],
     "extensions/vision-fallback/index.ts": ["vision-model"],

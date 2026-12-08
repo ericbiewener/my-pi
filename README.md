@@ -1,9 +1,10 @@
 # my-pi
 
-One Pi package with three independently selectable extensions and a `/supervise` prompt.
+One Pi package with four independently selectable extensions and a `/supervise` prompt.
 
 | Extension | What it does |
 | --- | --- |
+| [auto-update](extensions/auto-update/) | Updates Pi and its installed packages in the background on interactive startup |
 | [tui](extensions/tui/) | Customizes the prompt, working indicator, and two-row footer |
 | [skill-models](extensions/skill-models/) | Pins a model to a skill and restores the session model afterward |
 | [vision-fallback](extensions/vision-fallback/) | Lets text-only models use a vision model to analyze images |
@@ -14,9 +15,17 @@ One Pi package with three independently selectable extensions and a `/supervise`
 pi install git:github.com/ericbiewener/my-pi
 ```
 
-All three extensions load by default. Run `pi config` to enable or disable them individually. Restart Pi or run `/reload` to apply changes. If you use pi-open-tui too, keep this package after it in Pi's package list and leave pi-open-tui's “Footer in editor border” option off.
+All extensions load by default. Run `pi config` to enable or disable them individually. Restart Pi or run `/reload` to apply changes. If you use pi-open-tui too, keep this package after it in Pi's package list and leave pi-open-tui's “Footer in editor border” option off.
 
 To try the package from a checkout for one session, run `pnpm install`, then `pi --no-extensions -e .`. To try a single extension, pass its entry point, for example `pi --no-extensions -e ./extensions/tui/index.ts`. Use `pi install .` to load the checkout in regular sessions while developing.
+
+## Background updates
+
+When you launch interactive Pi, the auto-update extension starts `pi update --all` in the session's working directory. You can type immediately or close Pi while the update runs. If another session is already updating the same agent directory, Pi skips the duplicate run. The next launch picks up the installed versions.
+
+The extension hides Pi’s **Update Available** and **Package Updates Available** banners. If the background update fails while Pi is open, a warning appears. The latest update log is `~/.pi/agent/auto-update.log` (or `auto-update.log` in your custom agent directory).
+
+Offline launches, noninteractive sessions, and in-session commands such as `/reload` skip the update. Setting `PI_SKIP_VERSION_CHECK=1` also skips it. To turn off background updates, deselect **auto-update** in `pi config`.
 
 ## Supervise an implementation
 

@@ -5,6 +5,7 @@
   "type": "module",
   "pi": {
     "extensions": [
+      "./extensions/auto-update/index.ts",
       "./extensions/skill-models/index.ts",
       "./extensions/vision-fallback/index.ts",
       "./extensions/tui/index.ts"
