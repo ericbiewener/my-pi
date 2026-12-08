@@ -1,25 +1,16 @@
 import { join } from "node:path";
 import { getAgentDir, parseSkillBlock, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { readConfig } from "../../lib/config.ts";
+import { isObject, readConfigObject } from "../../lib/config.ts";
+import { reportError } from "../../lib/report-error.ts";
 
 type Model = NonNullable<ExtensionContext["model"]>;
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 export function readSkillModelConfig(path: string): Record<string, unknown> & { skillModels?: Record<string, unknown> } {
-  const config = readConfig(path, {});
-  if (!isObject(config)) throw new Error(`Expected a JSON object in ${path}.`);
+  const config = readConfigObject(path);
   if (config.skillModels !== undefined && !isObject(config.skillModels)) {
     throw new Error(`Expected skillModels in ${path} to map skill names to model IDs.`);
   }
   return config;
-}
-
-function report(ctx: ExtensionContext, message: string) {
-  if (ctx.mode === "print" || ctx.mode === "json") process.stderr.write(message + "\n");
-  else ctx.ui.notify(message, "error");
 }
 
 export default function skillModels(pi: ExtensionAPI) {
@@ -45,12 +36,12 @@ export default function skillModels(pi: ExtensionAPI) {
   pi.registerCommand("skill-models", {
     description: "Choose which model runs a skill",
     async handler(_args, ctx) {
-      if (!ctx.hasUI) return report(ctx, `Open /skill-models in Pi or edit ${configPath}.`);
+      if (!ctx.hasUI) return reportError(ctx, `Open /skill-models in Pi or edit ${configPath}.`);
       try {
         const { configureSkillModel } = await import("./settings.ts");
         await configureSkillModel(pi, ctx, configPath);
       } catch (error) {
-        report(ctx, `Could not configure skill models in ${configPath}. ${error}`);
+        reportError(ctx, `Could not configure skill models in ${configPath}. ${error}`);
       }
     },
   });
@@ -63,7 +54,7 @@ export default function skillModels(pi: ExtensionAPI) {
     try {
       skillModel(name, ctx);
     } catch (error) {
-      report(ctx, `/skill:${name} stopped. ${error}`);
+      reportError(ctx, `/skill:${name} stopped. ${error}`);
       return { action: "handled" };
     }
   });
@@ -94,7 +85,7 @@ export default function skillModels(pi: ExtensionAPI) {
       restore = { ...previous, target };
     } catch (error) {
       ctx.abort();
-      report(ctx, `/skill:${skill.name} stopped. ${error}`);
+      reportError(ctx, `/skill:${skill.name} stopped. ${error}`);
     }
   });
 
@@ -106,7 +97,7 @@ export default function skillModels(pi: ExtensionAPI) {
       if (!await pi.setModel(previous.model)) throw new Error("Model is unavailable.");
       pi.setThinkingLevel(previous.thinking);
     } catch (error) {
-      report(ctx, `Could not restore ${previous.model.provider}/${previous.model.id}. ${error}`);
+      reportError(ctx, `Could not restore ${previous.model.provider}/${previous.model.id}. ${error}`);
     }
   });
 }

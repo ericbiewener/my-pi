@@ -3,6 +3,7 @@ description: Delegate to a UI or general implementation worker and verify its wo
 argument-hint: "[task]"
 ---
 
+<!-- my-pi:supervise -->
 Supervise the implementation of the task below. You own the design decisions and the final review. Use the `subagent` tool with `options.agentScope` set to `user`. Choose one worker for the assignment and let its role select the model. If delegation is unavailable, report the blocker.
 
 Choose `ui-worker` when acceptance depends on the rendered layout, visual fidelity, or interaction in the running interface. Include the relevant screen, states, and any details from visual references in its brief. Choose `supervised-worker` for other implementation work.

@@ -1,12 +1,14 @@
 # my-pi
 
-One Pi package with four independently selectable extensions and a `/supervise` prompt.
+One Pi package with six independently selectable extensions and a `/supervise` prompt.
 
 | Extension | What it does |
 | --- | --- |
 | [auto-update](extensions/auto-update/) | Updates Pi and its installed packages in the background on interactive startup |
+| [multi](extensions/multi/) | Runs each prompt in a Markdown plan in a fresh session |
 | [tui](extensions/tui/) | Customizes the prompt, working indicator, and two-row footer |
 | [skill-models](extensions/skill-models/) | Pins a model to a skill and restores the session model afterward |
+| [supervise-models](extensions/supervise-models/) | Selects the primary model for `/supervise` from an ordered list |
 | [vision-fallback](extensions/vision-fallback/) | Lets text-only models use a vision model to analyze images |
 
 ## Install
@@ -27,15 +29,37 @@ The extension hides Pi’s **Update Available** and **Package Updates Available*
 
 Offline launches, noninteractive sessions, and in-session commands such as `/reload` skip the update. Setting `PI_SKIP_VERSION_CHECK=1` also skips it. To turn off background updates, deselect **auto-update** in `pi config`.
 
+## Run a plan
+
+```text
+/multi `/Users/ebiewener/Sync/Work Notes/Agent Plans/Opal Web UI.md`
+```
+
+Separate prompts with `---` on its own line. Pi trims each section, skips empty ones, and runs them in order. Paths can be bare or wrapped in quotes or backticks. Relative plan paths resolve from the project directory. Relative Markdown image links resolve from the plan file.
+
+The command runs the `pi-multi` executable from your PATH. Each item runs in a separate `pi -p` process in the current project with the model and thinking level you selected in Pi. Leading commands and templates such as `/supervise` use the child’s normal headless configuration. The runner waits for that process to exit successfully before starting the next item. Headless `pi-subagents` handles worker results and supervisor follow-ups.
+
+The current Pi session shows the item number, live supervisor text, tool calls and worker activity. Use `/multi details` to expand or collapse recent activity and the latest available worker detail. Completed responses appear in the transcript. Press Escape while the parent is idle or run `/multi stop` to cancel. Leaving the session or reloading also cancels the batch. Cancellation requests a stop for tracked detached workers before ending the current child process.
+
 ## Supervise an implementation
 
-Choose Sol or Astra with `/model`, then give it a task.
+Give the primary agent a task, or run `/supervise` on its own for a task you have already discussed.
 
 ```text
 /supervise Fix the footer wrapping when the branch name is wider than the terminal.
 ```
 
-The current session model sets acceptance criteria and chooses one global worker. It uses `ui-worker` when the result depends on layout, visual fidelity, or interaction in the running interface. This worker exercises the affected view and returns screenshots or a terminal capture for the supervisor to inspect. Other implementation tasks go to `supervised-worker`. The supervisor reviews the changes, checks an edge case, and sends back corrections when needed. Use `/supervise` on its own for a task you have already discussed.
+To choose which models can supervise, add `superviseModels` to `~/.pi/agent/my-pi.json` (or `my-pi.json` in your custom Pi agent directory). Use exact `provider/model-id` values from `pi --list-models`, with your preferred model first.
+
+```json
+{
+  "superviseModels": ["openai-codex/gpt-6.2-sol", "openai-codex/gpt-6.2-astra"]
+}
+```
+
+If any listed model is active, Pi keeps it. Otherwise Pi switches to the first model before the supervisor's first request and keeps it selected for follow-ups. If Pi cannot select that first model, it reports the error and stops the command. An empty or omitted list uses the active model. Edits take effect on the next invocation.
+
+The supervisor sets acceptance criteria and chooses one global worker. It uses `ui-worker` when the result depends on layout, visual fidelity, or interaction in the running interface. This worker exercises the affected view and returns screenshots or a terminal capture for the supervisor to inspect. Other implementation tasks go to `supervised-worker`. The supervisor reviews the changes, checks an edge case, and sends back corrections when needed.
 
 The command requires `pi-subagents` (`pi install npm:pi-subagents`). Configure the workers in `~/.pi/agent/agents/ui-worker.md` and `~/.pi/agent/agents/supervised-worker.md`. Each file defines its model, tools, and implementation instructions. On this setup the directory is linked to `pi/agents/` in the personal dotfiles checkout. [Supervisor prompt](prompts/supervise.md) · [Agent file format](https://github.com/nicobailon/pi-subagents/blob/main/docs/agents.md)
 

@@ -15,6 +15,16 @@ export function readConfig(path: string, fallback: unknown): unknown {
   return JSON.parse(json);
 }
 
+export function isObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function readConfigObject(path: string): Record<string, unknown> {
+  const config = readConfig(path, {});
+  if (!isObject(config)) throw new Error(`Expected a JSON object in ${path}.`);
+  return config;
+}
+
 export function saveConfig<T>(path: string, previous: T, next: T, read: (path: string) => T,
     conflictMessage = "Another session changed the color rules. Reopen the color settings to edit the updated list.") {
   if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) path = realpathSync(path);
