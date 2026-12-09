@@ -1,6 +1,6 @@
 # my-pi
 
-One Pi package with six independently selectable extensions and a `/supervise` prompt.
+One Pi package with six independently selectable extensions.
 
 | Extension | What it does |
 | --- | --- |
@@ -61,7 +61,7 @@ If any listed model is active, Pi keeps it. Otherwise Pi switches to the first m
 
 The supervisor sets acceptance criteria and chooses one global worker. It uses `ui-worker` when the result depends on layout, visual fidelity, or interaction in the running interface. This worker exercises the affected view and returns screenshots or a terminal capture for the supervisor to inspect. Other implementation tasks go to `supervised-worker`. The supervisor reviews the changes, checks an edge case, and sends back corrections when needed.
 
-The command requires `pi-subagents` (`pi install npm:pi-subagents`). Configure the workers in `~/.pi/agent/agents/ui-worker.md` and `~/.pi/agent/agents/supervised-worker.md`. Each file defines its model, tools, and implementation instructions. On this setup the directory is linked to `pi/agents/` in the personal dotfiles checkout. [Supervisor prompt](prompts/supervise.md) · [Agent file format](https://github.com/nicobailon/pi-subagents/blob/main/docs/agents.md)
+The command uses the template at `~/.pi/agent/prompts/supervise.md` and requires `pi-subagents` (`pi install npm:pi-subagents`). Configure the workers in `~/.pi/agent/agents/ui-worker.md` and `~/.pi/agent/agents/supervised-worker.md`. Each file defines its model, tools, and implementation instructions. On this setup the directory is linked to `pi/agents/` in the personal dotfiles checkout. [Agent file format](https://github.com/nicobailon/pi-subagents/blob/main/docs/agents.md)
 
 ## Footer and prompt
 

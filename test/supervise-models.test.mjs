@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -8,6 +8,8 @@ import { startModelSession } from "./model-session.mjs";
 test("Pi keeps a listed supervisor or switches to the first model when the prompt is delivered", { timeout: 20_000 }, async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-supervise-models-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, "prompts"));
+  await writeFile(join(dir, "prompts", "supervise.md"), "<!-- my-pi:supervise -->\nSupervise the requested task. $ARGUMENTS\n");
   const models = ["regular", "primary", "alternate"].map(id => ({ id, name: id }));
   const { client, requests, holdNextRequest } = await startModelSession(t, dir, { local: models, other: models });
   const configPath = join(dir, "my-pi.json");
@@ -15,7 +17,7 @@ test("Pi keeps a listed supervisor or switches to the first model when the promp
 
   await client.promptAndWait("/supervise");
   assert.equal(requests.at(-1).model, "regular");
-  assert.match(JSON.stringify(requests.at(-1).messages), /Use the implementation request already established/);
+  assert.match(JSON.stringify(requests.at(-1).messages), /Supervise the requested task/);
 
   await configure(["local/primary", "local/alternate", "other/regular"]);
   await client.promptAndWait("/supervise-example");

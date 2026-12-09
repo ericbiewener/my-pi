@@ -11,10 +11,9 @@
       "./extensions/supervise-models/index.ts",
       "./extensions/vision-fallback/index.ts",
       "./extensions/tui/index.ts"
-    ],
-    "prompts": ["./prompts/supervise.md"]
+    ]
   },
-  "files": ["extensions/", "lib/", "prompts/"],
+  "files": ["extensions/", "lib/"],
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "typecheck": "tsc --noEmit"
