@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
+import multi from "../extensions/multi/index.ts";
 import { readPlan } from "../lib/read-plan.ts";
 import { startModelSession } from "./model-session.mjs";
 
@@ -39,6 +40,21 @@ test("readPlan preserves prompt formatting and resolves Markdown image destinati
   await assert.rejects(readPlan(path, dir), /no prompts/);
 });
 
+test("multi result headings show the session cost with the response collapsed or expanded", () => {
+  let render;
+  multi({ registerEntryRenderer(_, renderer) { render = renderer; }, on() {}, registerCommand() {} });
+  const text = "one\ntwo\nthree\nfour\nfive\nsix\nseven";
+  const theme = { fg: (_, value) => value };
+  for (const [cost, amount] of [[0.123456, "$0.123"], [0.0001, "<$0.001"], [0, "$0.000"], [undefined, "cost unavailable"]]) {
+    for (const expanded of [false, true]) {
+      const entry = { data: { item: "Item 2/3", text, cost } };
+      const lines = render(entry, { expanded }, theme).render(60).map(line => line.trim());
+      assert.equal(lines[0], `Item 2/3 · ${amount}`);
+      assert.equal(lines.at(-1), expanded ? "seven" : "…");
+    }
+  }
+});
+
 test("multi presents a child batch in the original session and forwards cancellation", { timeout: 15_000 }, async t => {
   const dir = await tempDir(t);
   const bin = join(dir, "bin");
@@ -48,12 +64,20 @@ const fs = require('node:fs');
 const args = process.argv.slice(2);
 fs.appendFileSync('invocations', JSON.stringify(args) + '\\n');
 function report(event) { fs.writeSync(3, JSON.stringify(event) + '\\n'); }
-report({ type: 'item', index: 1, total: 1 });
+const total = args.at(-1) === 'success.md' ? 3 : 1;
+report({ type: 'item', index: 1, total });
 report({ type: 'activity', text: '→ read example.ts' });
 report({ type: 'text', text: 'Streaming supervisor reply' });
 if (args.at(-1) === 'success.md') {
+  report({ type: 'cost', cost: 0.123456 });
   report({ type: 'result', text: 'Finished the fixture' });
+  report({ type: 'item', index: 2, total });
+  report({ type: 'cost', cost: 0 });
+  report({ type: 'result', text: 'No cost recorded' });
+  report({ type: 'item', index: 3, total });
+  report({ type: 'result', text: 'Legacy reporter' });
 } else if (args.at(-1) === 'error.md') {
+  report({ type: 'cost', cost: 0.004 });
   console.error('worker request failed');
   process.exitCode = 9;
 } else {
@@ -88,7 +112,11 @@ if (args.at(-1) === 'success.md') {
   await complete;
   const results = notice(/Finished the fixture/);
   await client.prompt("/results");
-  assert.deepEqual(JSON.parse((await results).message), [{ item: "Item 1/1", text: "Finished the fixture" }]);
+  assert.deepEqual(JSON.parse((await results).message), [
+    { item: "Item 1/3", text: "Finished the fixture", cost: 0.123456 },
+    { item: "Item 2/3", text: "No cost recorded", cost: 0 },
+    { item: "Item 3/3", text: "Legacy reporter" },
+  ]);
 
   const error = notice(/worker request failed/);
   await client.prompt("/multi error.md");
@@ -109,6 +137,12 @@ if (args.at(-1) === 'success.md') {
   await stopped;
   assert.equal((await client.getState()).sessionId, session);
   assert.equal(requests.length, 0);
+  await client.promptAndWait("What did the child sessions cost?");
+  const messages = JSON.stringify(requests.at(-1).messages);
+  assert.match(messages, /success\.md · Item 1\/3 · recorded session cost 0\.123456 USD/);
+  assert.match(messages, /success\.md · Item 2\/3 · recorded session cost 0 USD/);
+  assert.match(messages, /error\.md · Item 1\/1 · recorded session cost 0\.004 USD/);
+  assert.doesNotMatch(messages, /Finished the fixture/);
 
   ready = live();
   await client.prompt("/multi shutdown.md");
@@ -160,6 +194,7 @@ test("the headless reporter streams worker details and requests a stop before Pi
     if (event.type === "detail") child.kill("SIGUSR2");
   }
   assert.deepEqual(await exit, [143, null], diagnostic);
+  assert.deepEqual(events.at(-1), { type: "cost", cost: 0 });
   assert.ok(events.some(e => e.type === "activity" && e.text.includes("ui-worker started")));
   assert.ok(events.some(e => e.type === "activity" && e.text.includes("read · ui.tsx · 3 tool calls")));
   assert.ok(events.some(e => e.type === "detail" && e.text.includes("ui.tsx:42")));

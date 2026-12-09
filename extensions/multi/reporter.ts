@@ -7,9 +7,11 @@ import { finished } from "node:stream/promises";
 import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isObject } from "../../lib/config.ts";
+import { formatCost, sessionUsage } from "../../lib/session-usage.ts";
 
 export type MultiEvent =
   | { type: "item"; index: number; total: number }
+  | { type: "cost"; cost: number }
   | { type: "text" | "activity" | "detail" | "result"; text: string };
 
 type Worker = { name: string; directory: string; lastActivity?: string; lastDetail?: string };
@@ -122,14 +124,17 @@ export default function reportBatchProgress(pi: ExtensionAPI) {
     process.on("SIGUSR2", cancel);
     writeFileSync(ready, String(process.pid));
   });
-  pi.on("session_shutdown", async () => {
+  pi.on("session_shutdown", async (_event, ctx) => {
     closed = true;
     clearInterval(timer);
     rmSync(ready, { force: true });
     process.off("SIGUSR2", cancel);
+    const { cost } = sessionUsage(ctx.sessionManager.getEntries());
     if (events) {
-      events.end();
+      events.end(JSON.stringify({ type: "cost", cost } satisfies MultiEvent) + "\n");
       await finished(events);
+    } else {
+      process.stderr.write(`pi-multi: session cost ${formatCost(cost)}\n`);
     }
   });
 }

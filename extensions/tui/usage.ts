@@ -1,12 +1,5 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
-
-function entryUsage(entry: SessionEntry) {
-  if ("usage" in entry) return entry.usage;
-  if (entry.type === "message") {
-    const message = entry.message;
-    if (message.role === "assistant" || message.role === "toolResult") return message.usage;
-  }
-}
+import { formatCost, sessionUsage } from "../../lib/session-usage.ts";
 
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 
@@ -16,19 +9,8 @@ export function formatContextTokens(tokens: number): string {
 }
 
 export function usageFields(entries: SessionEntry[]): string[] {
-  let input = 0;
-  let output = 0;
-  let cost = 0;
-
-  for (const entry of entries) {
-    const usage = entryUsage(entry);
-    if (!usage) continue;
-    input += usage.input;
-    output += usage.output;
-    cost += usage.cost.total;
-  }
-
+  const { input, output, cost } = sessionUsage(entries);
   const fields = [`↑ ${compact.format(input)}`, `↓ ${compact.format(output)}`];
-  if (cost > 0) fields.push(cost < 0.001 ? "<$0.001" : `$${cost.toFixed(3)}`);
+  if (cost > 0) fields.push(formatCost(cost));
   return fields;
 }

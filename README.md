@@ -39,7 +39,9 @@ Separate prompts with `---` on its own line. Pi trims each section, skips empty 
 
 The command runs the `pi-multi` executable from your PATH. Each item runs in a separate `pi -p` process in the current project with the model and thinking level you selected in Pi. Leading commands and templates such as `/supervise` use the child’s normal headless configuration. The runner waits for that process to exit successfully before starting the next item. Headless `pi-subagents` handles worker results and supervisor follow-ups.
 
-The current Pi session shows the item number, live supervisor text, tool calls and worker activity. Use `/multi details` to expand or collapse recent activity and the latest available worker detail. Completed responses appear in the transcript. Press Escape while the parent is idle or run `/multi stop` to cancel. Leaving the session or reloading also cancels the batch. Cancellation requests a stop for tracked detached workers before ending the current child process.
+The current Pi session shows the item number, live supervisor text, tool calls and worker activity. Use `/multi details` to expand or collapse recent activity and the latest available worker detail. Each completed response appears in the transcript with its session cost, for example `Item 2/3 · $0.084`. You can ask the parent agent about those amounts on a later turn. The total uses the same usage records as the child’s footer, including any worker usage recorded by tools. Pi can estimate costs from model pricing. When running `pi-multi` from the shell, each child prints its cost to stderr.
+
+Press Escape while the parent is idle or run `/multi stop` to cancel. Leaving the session or reloading also cancels the batch. Cancellation requests a stop for tracked detached workers before ending the current child process.
 
 ## Supervise an implementation
 

@@ -5,9 +5,10 @@ import { stripVTControlCharacters } from "node:util";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { matchesKey, Text } from "@earendil-works/pi-tui";
 import { reportError } from "../../lib/report-error.ts";
+import { formatCost } from "../../lib/session-usage.ts";
 import type { MultiEvent } from "./reporter.ts";
 
-type ItemResult = { item: string; text: string };
+type ItemResult = { item: string; text: string; cost?: number };
 type Batch = { cancel(): void; toggleDetails(): void; dispose(): Promise<void> };
 
 function plainText(text: string) {
@@ -18,10 +19,11 @@ export default function multi(pi: ExtensionAPI) {
   let batch: Batch | undefined;
 
   pi.registerEntryRenderer<ItemResult>("multi-result", (entry, { expanded }, theme) => {
-    const { item, text } = entry.data!;
+    const { item, text, cost } = entry.data!;
+    const heading = `${item} · ${cost === undefined ? "cost unavailable" : formatCost(cost)}`;
     const lines = text.split("\n");
     const preview = !expanded && lines.length > 6 ? [...lines.slice(0, 6), "…"] : lines;
-    return new Text([theme.fg("accent", item), ...preview].join("\n").trimEnd(), 1, 0);
+    return new Text([theme.fg("accent", heading), ...preview].join("\n").trimEnd(), 1, 0);
   });
 
   pi.on("session_shutdown", async () => { await batch?.dispose(); });
@@ -47,6 +49,7 @@ export default function multi(pi: ExtensionAPI) {
       });
 
       let item = "Starting batch";
+      let cost: number | undefined;
       let recent = "";
       let diagnostic = "";
       let workerDetail = "";
@@ -65,6 +68,7 @@ export default function multi(pi: ExtensionAPI) {
           try {
             if (disposed) return;
             ctx.ui.setWidget("multi", undefined);
+            if (cost !== undefined) recordResult(stopping ? "Stopped" : "Session ended without a result");
             if (stopping) {
               ctx.ui.notify(`Batch stopped · ${item}${diagnostic.trim() ? "\n" + diagnostic.trim() : ""}`, "warning");
             } else if (code === 0 && completed === total && total > 0) {
@@ -75,6 +79,17 @@ export default function multi(pi: ExtensionAPI) {
           } finally { resolve(); }
         });
       });
+      function recordResult(text: string) {
+        pi.appendEntry<ItemResult>("multi-result", { item, text, cost });
+        if (cost !== undefined) {
+          pi.sendMessage({
+            customType: "multi-cost",
+            content: `/multi ${plainText(command)} · ${item} · recorded session cost ${cost} USD`,
+            display: false,
+          }, { triggerTurn: false });
+        }
+        cost = undefined;
+      }
       function render() {
         if (disposed) return;
         const heading = stopping ? `${item} · stopping` : `${item} · /multi details · Esc to stop`;
@@ -129,6 +144,7 @@ export default function multi(pi: ExtensionAPI) {
           case "item":
             total = event.total;
             item = `Item ${event.index}/${total}`;
+            cost = undefined;
             recent = "";
             workerDetail = "";
             render();
@@ -142,9 +158,12 @@ export default function multi(pi: ExtensionAPI) {
           case "detail":
             workerDetail = plainText(event.text);
             break;
+          case "cost":
+            if (Number.isFinite(event.cost) && event.cost >= 0) cost = event.cost;
+            return;
           case "result":
             completed++;
-            pi.appendEntry<ItemResult>("multi-result", { item, text: plainText(event.text) });
+            recordResult(plainText(event.text));
             break;
         }
         scheduleRender();
