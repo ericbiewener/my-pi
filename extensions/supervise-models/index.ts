@@ -1,13 +1,12 @@
-import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { readConfigObject } from "../../lib/config.ts";
 import { reportError } from "../../lib/report-error.ts";
 
-const template = new URL("../../prompts/supervise.md", import.meta.url);
 const marker = "<!-- my-pi:supervise -->\n";
 
 export default function superviseModels(pi: ExtensionAPI) {
+  const template = join(getAgentDir(), "prompts", "supervise.md");
   const path = join(getAgentDir(), "my-pi.json");
 
   async function selectModel(ctx: ExtensionContext, deferSwitch = false) {
@@ -30,9 +29,8 @@ export default function superviseModels(pi: ExtensionAPI) {
   pi.on("input", async (event, ctx) => {
     if (!/^\/supervise(?:\s|$)/.test(event.text) || event.source === "extension") return;
     const command = pi.getCommands().find(command => command.name === "supervise");
-    if (command?.source !== "prompt") return;
+    if (command?.source !== "prompt" || command.sourceInfo.path !== template) return;
     try {
-      if (realpathSync(command.sourceInfo.path) !== realpathSync(template)) return;
       await selectModel(ctx, !ctx.isIdle());
     } catch (error) {
       reportError(ctx, `/supervise stopped. ${error}`);
