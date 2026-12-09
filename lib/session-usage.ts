@@ -1,5 +1,11 @@
 import type { SessionEntry } from "@earendil-works/pi-coding-agent";
 
+const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+
+export function formatTokens(tokens: number): string {
+  return compact.format(tokens);
+}
+
 function entryUsage(entry: SessionEntry) {
   if ("usage" in entry) return entry.usage;
   if (entry.type === "message") {

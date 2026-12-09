@@ -1,5 +1,7 @@
+import { readFileSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parser } from "@lezer/markdown";
 
@@ -45,13 +47,38 @@ function resolveImages(text: string, file: URL) {
   return text;
 }
 
-export async function readPlan(args: string, cwd: string) {
+function planPath(args: string, cwd: string) {
   const path = args.trim().replace(/^(["'`])([\s\S]*)\1$/, "$2");
-  if (!path) throw new Error("Usage: /multi <file>");
-  const file = pathToFileURL(resolve(cwd, path));
-  const contents = await readFile(file, "utf8");
+  if (!path) return undefined;
+  return path.startsWith("~/") ? join(homedir(), path.slice(2)) : resolve(cwd, path);
+}
+
+function parsePlan(contents: string, path: string) {
+  const file = pathToFileURL(path);
   const prompts = contents.split(/^[^\S\r\n]*---[^\S\r\n]*\r?$/m)
     .map(section => section.trim()).filter(Boolean);
   if (!prompts.length) throw new Error("The plan contains no prompts.");
   return prompts.map(prompt => resolveImages(prompt, file));
+}
+
+// The standalone pi-multi runner takes a plan file.
+export async function readPlan(args: string, cwd: string) {
+  const path = planPath(args, cwd);
+  if (!path) throw new Error("Usage: /multi <file>");
+  return parsePlan(await readFile(path, "utf8"), path);
+}
+
+export function readSubmission(input: string, cwd: string): { source?: string; prompts: string[] } {
+  const literal = { prompts: [input] };
+  if (input.includes("\0")) return literal;
+  const path = planPath(input, cwd);
+  if (!path) return literal;
+  try {
+    if (!statSync(path, { throwIfNoEntry: false })?.isFile()) return literal;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENAMETOOLONG" || code === "ENOTDIR") return literal;
+    throw error;
+  }
+  return { source: input, prompts: parsePlan(readFileSync(path, "utf8"), path) };
 }

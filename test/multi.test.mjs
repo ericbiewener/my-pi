@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
 import multi from "../extensions/multi/index.ts";
-import { readPlan } from "../lib/read-plan.ts";
+import { readPlan, readSubmission } from "../lib/read-plan.ts";
 import { startModelSession } from "./model-session.mjs";
 
 async function tempDir(t) {
@@ -40,16 +40,35 @@ test("readPlan preserves prompt formatting and resolves Markdown image destinati
   await assert.rejects(readPlan(path, dir), /no prompts/);
 });
 
-test("multi result headings show the session cost with the response collapsed or expanded", () => {
+test("only a whole path to a regular file expands into plan prompts", async t => {
+  const cwd = await tempDir(t);
+  await writeFile(join(cwd, "plan notes"), "first\n---\nsecond");
+  for (const input of ["plan notes", "`plan notes`", join(cwd, "plan notes")]) {
+    assert.deepEqual(readSubmission(input, cwd), { source: input, prompts: ["first", "second"] });
+  }
+  for (const input of ["absent.md", "review plan notes", "plan notes/more", "'literal'", ".",
+    "/supervise a task", "first\n---\nsecond", "x".repeat(10000)]) {
+    assert.deepEqual(readSubmission(input, cwd), { prompts: [input] });
+  }
+  await writeFile(join(cwd, "empty"), "---");
+  assert.throws(() => readSubmission("empty", cwd), /no prompts/);
+});
+
+test("multi result headings show models, tokens and cost in order when collapsed or expanded", () => {
   let render;
   multi({ registerEntryRenderer(_, renderer) { render = renderer; }, on() {}, registerCommand() {} });
   const text = "one\ntwo\nthree\nfour\nfive\nsix\nseven";
   const theme = { fg: (_, value) => value };
-  for (const [cost, amount] of [[0.123456, "$0.123"], [0.0001, "<$0.001"], [0, "$0.000"], [undefined, "cost unavailable"]]) {
+  for (const [usage, expected] of [
+    [{ cost: 0.123456, input: 12400, output: 987, models: ["local/first", "local/second"] }, "local/first, local/second · ↑ 12.4K ↓ 987 · $0.123"],
+    [{ cost: 0.0001 }, "<$0.001"],
+    [{ cost: 0, input: 0, output: 0, models: [] }, "↑ 0 ↓ 0 · $0.000"],
+    [{}, "cost unavailable"],
+  ]) {
     for (const expanded of [false, true]) {
-      const entry = { data: { item: "Item 2/3", text, cost } };
-      const lines = render(entry, { expanded }, theme).render(60).map(line => line.trim());
-      assert.equal(lines[0], `Item 2/3 · ${amount}`);
+      const entry = { data: { item: "Item 2/3", text, ...usage } };
+      const lines = render(entry, { expanded }, theme).render(100).map(line => line.trim());
+      assert.equal(lines[0], `Item 2/3 · ${expected}`);
       assert.equal(lines.at(-1), expanded ? "seven" : "…");
     }
   }
@@ -59,35 +78,32 @@ test("multi presents a child batch in the original session and forwards cancella
   const dir = await tempDir(t);
   const bin = join(dir, "bin");
   await mkdir(bin);
-  await writeFile(join(bin, "pi-multi"), `#!/usr/bin/env node
+  await writeFile(join(dir, "success.md"), "first\n---\nsecond\n---\nthird");
+  await writeFile(join(dir, "plan file.md"), "long running prompt");
+  await writeFile(join(bin, "pi"), `#!/usr/bin/env node
 const fs = require('node:fs');
-const args = process.argv.slice(2);
-fs.appendFileSync('invocations', JSON.stringify(args) + '\\n');
+const prompt = fs.readFileSync(0, 'utf8');
+fs.appendFileSync('invocations', JSON.stringify([prompt, ...process.argv.slice(2)]) + '\\n');
 function report(event) { fs.writeSync(3, JSON.stringify(event) + '\\n'); }
-const total = args.at(-1) === 'success.md' ? 3 : 1;
-report({ type: 'item', index: 1, total });
+process.on('SIGUSR2', () => { fs.appendFileSync('cancelled', 'yes\\n'); process.exit(143); });
+report({ type: 'ready' });
 report({ type: 'activity', text: '→ read example.ts' });
 report({ type: 'text', text: 'Streaming supervisor reply' });
-if (args.at(-1) === 'success.md') {
-  report({ type: 'cost', cost: 0.123456 });
-  report({ type: 'result', text: 'Finished the fixture' });
-  report({ type: 'item', index: 2, total });
-  report({ type: 'cost', cost: 0 });
-  report({ type: 'result', text: 'No cost recorded' });
-  report({ type: 'item', index: 3, total });
-  report({ type: 'result', text: 'Legacy reporter' });
-} else if (args.at(-1) === 'error.md') {
-  report({ type: 'cost', cost: 0.004 });
-  console.error('worker request failed');
-  process.exitCode = 9;
-} else {
-  process.on('SIGTERM', () => { fs.appendFileSync('cancelled', 'yes\\n'); process.exit(143); });
-  setInterval(() => {}, 1000);
+switch (prompt) {
+  case 'first': report({ type: 'cost', cost: 0.123456, input: 12400, output: 987, models: ['local/worker'] }); console.log('Finished the fixture'); break;
+  case 'second': report({ type: 'cost', cost: 0 }); console.log('No cost recorded'); break;
+  case 'third': console.log('Legacy reporter'); break;
+  case 'error.md': report({ type: 'cost', cost: 0.004 }); console.error('worker request failed'); process.exitCode = 9; break;
+  default: setInterval(() => {}, 1000);
 }
 `, { mode: 0o755 });
   const fixture = join(dir, "read-results.mjs");
   await writeFile(fixture, `
+    import { appendFileSync } from "node:fs";
     export default function(pi) {
+      pi.events.on("multi:item-complete", event => {
+        appendFileSync("completions", JSON.stringify(event) + "\\n");
+      });
       pi.registerCommand("results", { handler: async (_,ctx) => {
         const results = ctx.sessionManager.getEntries().filter(e => e.customType === "multi-result");
         ctx.ui.notify(JSON.stringify(results.map(e => e.data)), "info");
@@ -107,13 +123,17 @@ if (args.at(-1) === 'success.md') {
     });
   }
   function notice(pattern) { return until(e => e.method === "notify" && pattern.test(e.message)); }
+  const itemNotices = [];
+  client.onEvent(event => {
+    if (event.method === "notify" && /^Item .* complete$/.test(event.message)) itemNotices.push(event.message);
+  });
   const complete = notice(/Batch complete/);
   await client.prompt("/multi success.md");
   await complete;
   const results = notice(/Finished the fixture/);
   await client.prompt("/results");
   assert.deepEqual(JSON.parse((await results).message), [
-    { item: "Item 1/3", text: "Finished the fixture", cost: 0.123456 },
+    { item: "Item 1/3", text: "Finished the fixture", cost: 0.123456, input: 12400, output: 987, models: ["local/worker"] },
     { item: "Item 2/3", text: "No cost recorded", cost: 0 },
     { item: "Item 3/3", text: "Legacy reporter" },
   ]);
@@ -129,12 +149,12 @@ if (args.at(-1) === 'success.md') {
   ready = live();
   await client.prompt("/multi details");
   assert.match((await ready).widgetLines.join(" "), /→ read example.ts/);
-  const duplicate = notice(/batch is running/);
-  await client.prompt("/multi duplicate.md");
-  await duplicate;
+  const queued = notice(/Queued .*later.md/);
+  await client.prompt("/multi later.md", undefined, "followUp");
+  await queued;
   const stopped = notice(/Batch stopped/);
   await client.prompt("/multi stop");
-  await stopped;
+  assert.match((await stopped).message, /discarded 1 queued prompt/);
   assert.equal((await client.getState()).sessionId, session);
   assert.equal(requests.length, 0);
   await client.promptAndWait("What did the child sessions cost?");
@@ -147,11 +167,165 @@ if (args.at(-1) === 'success.md') {
   ready = live();
   await client.prompt("/multi shutdown.md");
   await ready;
+  await client.prompt("/multi discard-on-shutdown.md");
   await client.newSession();
+  assert.deepEqual(itemNotices, ["Item 1/3 complete", "Item 2/3 complete", "Item 3/3 complete"]);
+  const completions = (await readFile(join(dir, "completions"), "utf8")).trim().split("\n").map(s => JSON.parse(s));
+  assert.deepEqual(completions.map(e => [e.index, e.total]), [[1, 3], [2, 3], [3, 3]]);
+  assert.ok(completions.every(e => Number.isFinite(e.elapsedMs) && e.elapsedMs >= 0));
   assert.equal(await readFile(join(dir, "cancelled"), "utf8"), "yes\nyes\n");
   const calls = (await readFile(join(dir, "invocations"), "utf8")).trim().split("\n").map(s => JSON.parse(s));
-  assert.deepEqual(calls.map(c => c.at(-1)), ["success.md", "error.md", "`plan file.md`", "shutdown.md"]);
-  assert.ok(calls.every(c => c.join(" ").startsWith("--model local/selected:high -- ")));
+  assert.deepEqual(calls.map(c => c[0]), ["first", "second", "third", "error.md", "long running prompt", "shutdown.md"]);
+  assert.ok(calls.every(c => c.slice(1, 5).join(" ") === "-p --model local/selected:high -e"));
+});
+
+test("multi drains submitted plans in order alongside Pi follow-ups and stops the queue on failure", { timeout: 15_000 }, async t => {
+  const dir = await tempDir(t);
+  const planContents = "first from file\n---\nsecond from file";
+  await writeFile(join(dir, "second plan.md"), planContents);
+  await writeFile(join(dir, "pi"), `#!/usr/bin/env node
+const fs = require('node:fs');
+const model = process.argv[process.argv.indexOf('--model') + 1];
+const prompt = fs.readFileSync(0, 'utf8');
+function log(phase) { fs.appendFileSync('order', JSON.stringify([phase, prompt, model]) + '\\n'); }
+log('start');
+const timer = setInterval(() => {
+  if (prompt === 'first.md' && !fs.existsSync('release')) return;
+  clearInterval(timer);
+  if (prompt === 'fail.md') { console.error('failed plan'); process.exitCode = 1; return; }
+  console.log(prompt);
+  log('finish');
+}, 10);
+`, { mode: 0o755 });
+  const models = ["regular", "selected"].map(id => ({ id, name: id, reasoning: true }));
+  const { client, requests, holdNextRequest } = await startModelSession(t, dir, { local: models }, [], {
+    PATH: dir + ":" + process.env.PATH,
+  });
+  function notice(pattern) {
+    return new Promise(resolve => {
+      const off = client.onEvent(e => {
+        if (e.method === "notify" && pattern.test(e.message)) { off(); resolve(e.message); }
+      });
+    });
+  }
+  const order = async () => (await readFile(join(dir, "order"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
+
+  await client.setThinkingLevel("low");
+  await client.prompt("/multi first.md");
+  await client.setModel("local", "selected");
+  await client.setThinkingLevel("high");
+  const held = holdNextRequest();
+  const idle = client.waitForIdle();
+  await client.prompt("ordinary work");
+  await held.started.promise;
+  try {
+    await client.prompt("ordinary follow-up", undefined, "followUp");
+    await client.prompt("/multi on");
+    assert.equal(await client.prompt(join(dir, "second plan.md"), undefined, "followUp"), "handled");
+    assert.equal(await client.prompt("third.md", undefined, "steer"), "handled");
+    await client.prompt("/multi off");
+  } finally {
+    held.release.resolve();
+  }
+  await idle;
+  assert.equal(requests.length, 2);
+  assert.match(JSON.stringify(requests[1].messages), /ordinary follow-up/);
+  assert.doesNotMatch(JSON.stringify(requests[1].messages), /second plan\.md|third\.md/);
+  const nextDialog = method => new Promise(resolve => {
+    const off = client.onEvent(event => { if (event.method === method) { off(); resolve(event); } });
+  });
+  function answer(dialog, response) {
+    client.process.stdin.write(JSON.stringify({ type: "extension_ui_response", id: dialog.id, ...response }) + "\n");
+  }
+
+  let selection = nextDialog("select");
+  const viewing = client.prompt("/multi");
+  const picker = await selection;
+  assert.deepEqual(picker.options, ["1. first from file", "2. second from file", "3. third.md", "Resume queue"]);
+  const editing = nextDialog("editor");
+  answer(picker, { value: picker.options[0] });
+  const editor = await editing;
+  assert.equal(editor.prefill, "first from file");
+  const currentFinished = notice(/Item 1\/1 complete/);
+  await writeFile(join(dir, "release"), "");
+  await currentFinished;
+  assert.deepEqual((await order()).map(row => row[0]), ["start", "finish"]);
+
+  const edited = "/supervise revised\n---\nkeep this as one prompt";
+  selection = nextDialog("select");
+  answer(editor, { value: edited });
+  const updated = await selection;
+  assert.equal(updated.options[0], "1. /supervise revised --- keep this as one prompt");
+  const editingDirect = nextDialog("editor");
+  answer(updated, { value: updated.options[2] });
+  const direct = await editingDirect;
+  assert.equal(direct.prefill, "third.md");
+  selection = nextDialog("select");
+  answer(direct, { cancelled: true });
+  const complete = notice(/Batch complete/);
+  answer(await selection, { cancelled: true });
+  await viewing;
+  assert.match(await complete, /4 items/);
+  assert.equal(await readFile(join(dir, "second plan.md"), "utf8"), planContents);
+  const plans = [["first.md", "local/regular:low"], [edited, "local/selected:high"],
+    ["second from file", "local/selected:high"], ["third.md", "local/selected:high"]];
+  assert.deepEqual(await order(), plans.flatMap(plan => [["start", ...plan], ["finish", ...plan]]));
+
+  await rm(join(dir, "release"));
+  await client.prompt("/multi first.md");
+  await client.prompt("/multi fail.md");
+  await client.prompt("/multi discarded.md");
+  const failed = notice(/failed plan/);
+  await writeFile(join(dir, "release"), "");
+  assert.match(await failed, /fail\.md .*discarded 1 queued prompt/);
+  assert.deepEqual((await order()).slice(8).map(([phase, plan]) => [phase, plan]), [
+    ["start", "first.md"], ["finish", "first.md"], ["start", "fail.md"],
+  ]);
+});
+
+test("multi mode starts fresh batches from ordinary messages and forwards images to the child", { timeout: 15_000 }, async t => {
+  const dir = await tempDir(t);
+  const cli = fileURLToPath(new URL("bundle/cli.js", import.meta.resolve("@earendil-works/pi-coding-agent")));
+  await symlink(cli, join(dir, "pi"));
+  const reload = join(dir, "reload.mjs");
+  await writeFile(reload, `export default pi => pi.registerCommand("test-reload", { handler: (_, ctx) => ctx.reload() });`);
+  const models = [{ id: "regular", name: "regular", input: ["text", "image"] }];
+  const { client, requests } = await startModelSession(t, dir, { local: models }, ["-e", reload], { PATH: dir + ":" + process.env.PATH });
+  const statuses = [];
+  client.onEvent(e => { if (e.method === "setStatus" && e.statusKey === "multi-mode") statuses.push(e.statusText); });
+  async function submit(text, images) {
+    const finished = new Promise(resolve => {
+      const off = client.onEvent(e => {
+        if (e.method === "notify" && e.message.startsWith("Batch ")) { off(); resolve(e.message); }
+      });
+    });
+    assert.equal(await client.prompt(text, images), "handled");
+    assert.equal(await finished, "Batch complete · 1 item");
+  }
+  await client.prompt("/multi on");
+  assert.equal(statuses.at(-1), "multi mode");
+  const image = { type: "image", mimeType: "image/png",
+    data: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4zwAE/xkgFAAb8gP91pbyKwAAAABJRU5ErkJggg==" };
+  await submit("Inspect the image", [image]);
+  await client.prompt("/test-reload");
+  assert.equal(statuses.at(-1), "multi mode");
+  await submit("stop"); // Bare control words are prompts in multi mode.
+  assert.equal(requests.length, 2);
+  assert.match(JSON.stringify(requests[0].messages), /data:image\/png;base64,/);
+  assert.doesNotMatch(JSON.stringify(requests[1].messages), /Inspect the image/);
+  const results = (await client.getEntries()).entries.filter(entry => entry.customType === "multi-result");
+  assert.deepEqual(results.map(({ data }) => [data.input, data.output, data.models]), [
+    [1234, 56, ["local/regular-snapshot"]], [1234, 56, ["local/regular-snapshot"]],
+  ]);
+  await client.prompt("/multi off");
+  await client.promptAndWait("parent chat");
+  assert.match(JSON.stringify(requests.at(-1).messages.at(-1)), /parent chat/);
+  assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /data:image/);
+  assert.equal(statuses.at(-1), undefined);
+  await client.prompt("/multi on");
+  await client.newSession();
+  await client.promptAndWait("new session chat");
+  assert.match(JSON.stringify(requests.at(-1).messages.at(-1)), /new session chat/);
 });
 
 test("the headless reporter streams worker details and requests a stop before Pi exits", { timeout: 12_000 }, async t => {
@@ -194,7 +368,7 @@ test("the headless reporter streams worker details and requests a stop before Pi
     if (event.type === "detail") child.kill("SIGUSR2");
   }
   assert.deepEqual(await exit, [143, null], diagnostic);
-  assert.deepEqual(events.at(-1), { type: "cost", cost: 0 });
+  assert.deepEqual(events.at(-1), { type: "cost", cost: 0, input: 0, output: 0, models: [] });
   assert.ok(events.some(e => e.type === "activity" && e.text.includes("ui-worker started")));
   assert.ok(events.some(e => e.type === "activity" && e.text.includes("read · ui.tsx · 3 tool calls")));
   assert.ok(events.some(e => e.type === "detail" && e.text.includes("ui.tsx:42")));

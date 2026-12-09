@@ -5,7 +5,7 @@ One Pi package with six independently selectable extensions.
 | Extension | What it does |
 | --- | --- |
 | [auto-update](extensions/auto-update/) | Updates Pi and its installed packages in the background on interactive startup |
-| [multi](extensions/multi/) | Runs each prompt in a Markdown plan in a fresh session |
+| [multi](extensions/multi/) | Queues prompts from text or Markdown files and runs each in a fresh session |
 | [tui](extensions/tui/) | Customizes the prompt, working indicator, and two-row footer |
 | [skill-models](extensions/skill-models/) | Pins a model to a skill and restores the session model afterward |
 | [supervise-models](extensions/supervise-models/) | Selects the primary model for `/supervise` from an ordered list |
@@ -29,19 +29,31 @@ The extension hides Pi’s **Update Available** and **Package Updates Available*
 
 Offline launches, noninteractive sessions, and in-session commands such as `/reload` skip the update. Setting `PI_SKIP_VERSION_CHECK=1` also skips it. To turn off background updates, deselect **auto-update** in `pi config`.
 
-## Run a plan
+## Queue and edit prompts
+
+Run `/multi on` to send messages directly to the multi queue. The footer shows **multi mode** while it’s on. Type a prompt or a plan file path and submit it with Enter or your Pi follow-up key. Use `/multi` to view and edit waiting prompts.
+
+`/multi off` sends subsequent messages to the current conversation. Already queued prompts keep running. Pi remembers the mode when you reload or resume this session. New sessions start with it off.
+
+You can also submit one item explicitly from ordinary chat.
 
 ```text
 /multi `/Users/ebiewener/Sync/Work Notes/Agent Plans/Opal Web UI.md`
+/multi Review the new footer on a narrow terminal.
+/multi queue
 ```
 
-Separate prompts with `---` on its own line. Pi trims each section, skips empty ones, and runs them in order. Paths can be bare or wrapped in quotes or backticks. Relative plan paths resolve from the project directory. Relative Markdown image links resolve from the plan file.
+If the entire argument names an existing file, Pi reads it immediately and queues each section separated by `---` on its own line. Pi trims each section and skips empty ones. Paths can be bare or wrapped in quotes or backticks. Relative plan paths resolve from the project directory. Relative Markdown image links resolve from the plan file. Any other text becomes a single prompt, including multiline text containing `---`.
 
-The command runs the `pi-multi` executable from your PATH. Each item runs in a separate `pi -p` process in the current project with the model and thinking level you selected in Pi. Leading commands and templates such as `/supervise` use the child’s normal headless configuration. The runner waits for that process to exit successfully before starting the next item. Headless `pi-subagents` handles worker results and supervisor follow-ups.
+Open `/multi queue` (or just `/multi`) to see the waiting prompts in execution order. Select a prompt to edit its full text. Edits apply to the queued copy. The active prompt keeps running while the list is open. Choose **Resume queue** or press Escape in the list to let the next prompt start.
 
-The current Pi session shows the item number, live supervisor text, tool calls and worker activity. Use `/multi details` to expand or collapse recent activity and the latest available worker detail. Each completed response appears in the transcript with its session cost, for example `Item 2/3 · $0.084`. You can ask the parent agent about those amounts on a later turn. The total uses the same usage records as the child’s footer, including any worker usage recorded by tools. Pi can estimate costs from model pricing. When running `pi-multi` from the shell, each child prints its cost to stderr.
+Submit more prompts or files with Enter or your Pi follow-up key. Each prompt runs in its own `pi -p` process from your PATH, in the project and with the model and thinking level selected at submission. Leading commands and templates such as `/supervise` use the child’s normal headless configuration. The runner waits for that process to exit successfully before starting the next prompt. Headless `pi-subagents` handles worker results and supervisor follow-ups.
 
-Press Escape while the parent is idle or run `/multi stop` to cancel. Leaving the session or reloading also cancels the batch. Cancellation requests a stop for tracked detached workers before ending the current child process.
+The current Pi session shows the item number, live supervisor text, tool calls and worker activity. Use `/multi details` to expand or collapse recent activity and the latest available worker detail. Each completed response shows the model that answered, input (↑) and output (↓) tokens, and the cost, for example `Item 2/3 · openai/gpt-5 · ↑ 12.4K ↓ 850 · $0.084`. If the child uses multiple models for its replies, the heading lists each one. Token and cost totals use the same records as the child’s footer, including worker usage recorded by tools. You can ask the parent agent about costs on a later turn. Pi can estimate costs from model pricing. When running `pi-multi` from the shell, each child prints its cost to stderr.
+
+After each successful item, the parent shows an `Item 2/3 complete` notice and emits `multi:item-complete` on `pi.events` with `{ index, total, elapsedMs }`. Notification extensions can subscribe to this event for desktop alerts. The personal Ghostty Tab wrapper uses the same focus, minimum duration, bell, and desktop notification settings as for normal turns.
+
+Run `/multi stop`, or press Escape at the idle Pi prompt, to cancel the active prompt and discard waiting prompts. Leaving the session or reloading also cancels the queue. Cancellation requests a stop for tracked detached workers before ending the current child process. If a prompt fails, the queue stops there.
 
 ## Supervise an implementation
 

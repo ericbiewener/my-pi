@@ -23,7 +23,11 @@ export async function startModelSession(t, dir, modelsByProvider, extraArgs = []
         return;
       }
     }
-    const content = { choices: [{ index: 0, delta: { role: "assistant", content: "OK" }, finish_reason: "stop" }] };
+    const content = {
+      model: request.model + "-snapshot",
+      choices: [{ index: 0, delta: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 1234, completion_tokens: 56, total_tokens: 1290 },
+    };
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.end(`data: ${JSON.stringify(content)}\n\ndata: [DONE]\n\n`);
   });

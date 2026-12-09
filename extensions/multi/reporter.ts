@@ -1,4 +1,4 @@
-// Loaded explicitly by pi-multi into the headless supervisor process.
+// Loaded explicitly into each headless supervisor process.
 import { randomUUID } from "node:crypto";
 import { createWriteStream, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -9,19 +9,22 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isObject } from "../../lib/config.ts";
 import { formatCost, sessionUsage } from "../../lib/session-usage.ts";
 
+export type MultiUsage = { cost: number; input?: number; output?: number; models?: string[] };
+
 export type MultiEvent =
-  | { type: "item"; index: number; total: number }
-  | { type: "cost"; cost: number }
-  | { type: "text" | "activity" | "detail" | "result"; text: string };
+  | { type: "ready" }
+  | ({ type: "cost" } & MultiUsage)
+  | { type: "text" | "activity" | "detail"; text: string };
 
 type Worker = { name: string; directory: string; lastActivity?: string; lastDetail?: string };
 
 export default function reportBatchProgress(pi: ExtensionAPI) {
   const ready = process.env.PI_MULTI_READY;
-  if (!ready) return;
   const events = process.env.PI_MULTI_EVENTS === "1"
     ? createWriteStream("", { fd: 3, autoClose: false }) : undefined;
+  if (!ready && !events) return;
   const workers = new Map<string, Worker>();
+  const models = new Set<string>();
   let closed = false;
   let cancelling = false;
   let polling = false;
@@ -84,8 +87,10 @@ export default function reportBatchProgress(pi: ExtensionAPI) {
   });
   pi.on("message_end", ({ message }) => {
     if (message.role !== "assistant") return;
-    if (events) report("text", "\n");
-    else if (message.stopReason === "toolUse") {
+    if (events) {
+      models.add(`${message.provider}/${message.responseModel ?? message.model}`);
+      report("text", "\n");
+    } else if (message.stopReason === "toolUse") {
       for (const part of message.content) if (part.type === "text" && part.text.trim()) report("activity", part.text);
     }
   });
@@ -122,19 +127,20 @@ export default function reportBatchProgress(pi: ExtensionAPI) {
   }
   pi.on("session_start", () => {
     process.on("SIGUSR2", cancel);
-    writeFileSync(ready, String(process.pid));
+    if (ready) writeFileSync(ready, String(process.pid));
+    else events!.write(JSON.stringify({ type: "ready" } satisfies MultiEvent) + "\n");
   });
   pi.on("session_shutdown", async (_event, ctx) => {
     closed = true;
     clearInterval(timer);
-    rmSync(ready, { force: true });
+    if (ready) rmSync(ready, { force: true });
     process.off("SIGUSR2", cancel);
-    const { cost } = sessionUsage(ctx.sessionManager.getEntries());
+    const usage = sessionUsage(ctx.sessionManager.getEntries());
     if (events) {
-      events.end(JSON.stringify({ type: "cost", cost } satisfies MultiEvent) + "\n");
+      events.end(JSON.stringify({ type: "cost", ...usage, models: [...models] } satisfies MultiEvent) + "\n");
       await finished(events);
     } else {
-      process.stderr.write(`pi-multi: session cost ${formatCost(cost)}\n`);
+      process.stderr.write(`pi-multi: session cost ${formatCost(usage.cost)}\n`);
     }
   });
 }
