@@ -9,7 +9,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isObject } from "../../lib/config.ts";
 import { formatCost, sessionUsage } from "../../lib/session-usage.ts";
 
-export type MultiUsage = { cost: number; input?: number; output?: number; models?: string[] };
+export type MultiUsage = { cost: number; input?: number; output?: number; models?: string[]; sessionId?: string };
 
 export type MultiEvent =
   | { type: "ready" }
@@ -137,7 +137,8 @@ export default function reportBatchProgress(pi: ExtensionAPI) {
     process.off("SIGUSR2", cancel);
     const usage = sessionUsage(ctx.sessionManager.getEntries());
     if (events) {
-      events.end(JSON.stringify({ type: "cost", ...usage, models: [...models] } satisfies MultiEvent) + "\n");
+      const sessionId = ctx.sessionManager.getSessionId();
+      events.end(JSON.stringify({ type: "cost", ...usage, models: [...models], sessionId } satisfies MultiEvent) + "\n");
       await finished(events);
     } else {
       process.stderr.write(`pi-multi: session cost ${formatCost(usage.cost)}\n`);

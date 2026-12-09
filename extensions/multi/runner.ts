@@ -6,14 +6,14 @@ import { createInterface } from "node:readline";
 import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
-import type { ImageContent } from "@earendil-works/pi-ai";
+import type { ImageContent, ModelThinkingLevel } from "@earendil-works/pi-ai";
 import type { MultiEvent } from "./reporter.ts";
 
 export function plainText(text: string) {
   return stripVTControlCharacters(text).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
 }
 
-type ChildPrompt = { text: string; images?: ImageContent[]; model: string; cwd: string };
+export type ChildPrompt = { text: string; images?: ImageContent[]; model: string; thinkingLevel: ModelThinkingLevel; cwd: string };
 
 export function startPrompt(prompt: ChildPrompt, onEvent: (event: MultiEvent) => void) {
   if (!prompt.images?.length) return spawnPrompt(prompt, onEvent, []);
@@ -37,7 +37,7 @@ export function startPrompt(prompt: ChildPrompt, onEvent: (event: MultiEvent) =>
 
 function spawnPrompt(prompt: ChildPrompt, onEvent: (event: MultiEvent) => void, fileArgs: string[]) {
   const reporter = fileURLToPath(new URL("./reporter.ts", import.meta.url));
-  const child = spawn("pi", ["-p", "--model", prompt.model, "-e", reporter, ...fileArgs], {
+  const child = spawn("pi", ["-p", "--model", prompt.model, "--thinking", prompt.thinkingLevel, "-e", reporter, ...fileArgs], {
     cwd: prompt.cwd,
     env: { ...process.env, PI_MULTI_EVENTS: "1", PI_MULTI_READY: "" },
     stdio: ["pipe", "pipe", "pipe", "pipe"],

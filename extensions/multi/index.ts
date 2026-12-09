@@ -1,18 +1,29 @@
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { matchesKey, Text } from "@earendil-works/pi-tui";
+import { Text } from "@earendil-works/pi-tui";
 import { readSubmission } from "../../lib/read-plan.ts";
 import { reportError } from "../../lib/report-error.ts";
 import { formatCost, formatTokens } from "../../lib/session-usage.ts";
 import type { MultiEvent, MultiUsage } from "./reporter.ts";
-import { plainText, startPrompt } from "./runner.ts";
+import { type ChildPrompt, plainText, startPrompt } from "./runner.ts";
 
 type ItemResult = { item: string; text: string } & Partial<MultiUsage>;
-type Prompt = { text: string; images?: ImageContent[]; source?: string; model: string; cwd: string; index: number; total: number };
+type Prompt = ChildPrompt & { source?: string; index: number; total: number };
 
 function preview(text: string) {
   const line = plainText(text).replace(/\s+/g, " ").trim();
   return line.length > 100 ? line.slice(0, 99) + "…" : line || "Image attachment";
+}
+
+async function changeModel(ctx: ExtensionContext, prompt: Prompt, signal: AbortSignal) {
+  const available = new Set(ctx.modelRegistry.getAvailable().map(model => `${model.provider}/${model.id}`));
+  if (!available.size) return ctx.ui.notify("Pi has no available models.", "info");
+
+  const scoped = ctx.scopedModels.map(({ model }) => `${model.provider}/${model.id}`);
+  const ordered = new Set([prompt.model, ...scoped, ...[...available].sort()]);
+  const choices = [...ordered].filter(id => available.has(id));
+  const selection = await ctx.ui.select(`Change model · currently ${prompt.model}`, choices, { signal });
+  if (!signal.aborted && selection && available.has(selection)) prompt.model = selection;
 }
 
 function startBatch(pi: ExtensionAPI, ctx: ExtensionContext, prompts: Prompt[], onDone: () => void) {
@@ -46,7 +57,7 @@ function startBatch(pi: ExtensionAPI, ctx: ExtensionContext, prompts: Prompt[], 
 
   function render() {
     if (disposed) return;
-    const controls = stopping ? "stopping" : pause ? "queue editor open" : "/multi · /multi details · Esc to stop";
+    const controls = stopping ? "stopping" : pause ? "queue editor open" : "/multi · /multi details · /multi stop";
     const queued = pending.length ? ` · ${pending.length} queued` : "";
     const heading = `${item()}${!runner && finished ? " complete" : ""} · ${label()}${queued} · ${controls}`;
     const lines = recent.trim().split("\n").slice(expanded ? -14 : -4);
@@ -69,17 +80,42 @@ function startBatch(pi: ExtensionAPI, ctx: ExtensionContext, prompts: Prompt[], 
 
     pause = new Promise<void>(resolve => { resume = resolve; });
     render();
+    const dialog = { signal: dialogs.signal };
+    const positions = () => pending.map((prompt, i) => `${i + 1}. ${preview(prompt.text)} · ${prompt.model}`);
     try {
-      while (!dialogs.signal.aborted) {
-        const options = pending.map((prompt, i) => `${i + 1}. ${preview(prompt.text)}`);
-        const choice = await ctx.ui.select("Queued prompts · select one to edit", [...options, "Resume queue"], { signal: dialogs.signal });
-        const index = choice === undefined ? -1 : options.indexOf(choice);
-        if (index < 0 || dialogs.signal.aborted) break;
+      while (pending.length && !dialogs.signal.aborted) {
+        const rows = positions();
+        const choice = await ctx.ui.select("Queued prompts", [...rows, "Resume queue"], dialog);
+        if (!choice || choice === "Resume queue" || dialogs.signal.aborted) break;
+        const index = rows.indexOf(choice);
+        if (index < 0) continue;
         const prompt = pending[index];
-        const draft = await ctx.ui.editor(`Edit queued prompt ${index + 1}`, prompt.text);
-        if (draft === undefined || dialogs.signal.aborted) continue;
-        if (draft.trim()) prompt.text = draft;
-        else ctx.ui.notify("A queued prompt needs text. Kept the previous prompt.", "warning");
+        const actions = ["Edit prompt", "Change model…"];
+        if (pending.length > 1) actions.push("Move to position…");
+        actions.push("Delete prompt");
+        const action = await ctx.ui.select(choice, actions, dialog);
+        if (!action || dialogs.signal.aborted) continue;
+        if (action === "Edit prompt") {
+          const draft = await ctx.ui.editor(`Edit queued prompt ${index + 1}`, prompt.text);
+          if (draft === undefined || dialogs.signal.aborted) continue;
+          if (draft.trim()) prompt.text = draft;
+          else ctx.ui.notify("A queued prompt needs text. Kept the previous prompt.", "warning");
+        } else if (action === "Change model…") {
+          await changeModel(ctx, prompt, dialogs.signal);
+        } else if (action === "Move to position…") {
+          const slots = positions();
+          const destination = await ctx.ui.select(`Choose final position for ${preview(prompt.text)}`, slots, dialog);
+          if (!destination || dialogs.signal.aborted) continue;
+          const target = slots.indexOf(destination);
+          if (target < 0 || target === index) continue;
+          pending.splice(index, 1);
+          pending.splice(target, 0, prompt);
+        } else if (action === "Delete prompt") {
+          const confirmed = await ctx.ui.confirm("Delete queued prompt?", choice, dialog);
+          if (!confirmed || dialogs.signal.aborted) continue;
+          pending.splice(index, 1);
+          render();
+        }
       }
     } finally {
       resume?.();
@@ -103,8 +139,8 @@ function startBatch(pi: ExtensionAPI, ctx: ExtensionContext, prompts: Prompt[], 
         break;
       case "cost":
         if (Number.isFinite(event.cost) && event.cost >= 0) {
-          const { cost, input, output, models } = event;
-          usage = { cost, input, output, models };
+          const { cost, input, output, models, sessionId } = event;
+          usage = { cost, input, output, models, sessionId };
         }
         return;
     }
@@ -149,7 +185,6 @@ function startBatch(pi: ExtensionAPI, ctx: ExtensionContext, prompts: Prompt[], 
     } finally {
       dialogs.abort();
       clearTimeout(timer);
-      unhook?.();
       if (!disposed) ctx.ui.setWidget("multi", undefined);
       disposed = true;
       onDone();
@@ -161,9 +196,6 @@ function startBatch(pi: ExtensionAPI, ctx: ExtensionContext, prompts: Prompt[], 
     return `Batch stopped · ${label()} · ${item()}${dropped}`;
   }
 
-  const unhook = ctx.mode === "tui" ? ctx.ui.onTerminalInput(data => {
-    if (!pause && matchesKey(data, "escape") && ctx.isIdle()) { cancel(); return { consume: true }; }
-  }) : undefined;
   const closed = Promise.resolve().then(runQueue);
   return {
     enqueue(next: Prompt[]) {
@@ -192,10 +224,11 @@ export default function multi(pi: ExtensionAPI) {
 
   function submit(input: string, ctx: ExtensionContext, images?: ImageContent[]) {
     if (!ctx.model) return reportError(ctx, "/multi needs an active model.");
-    const model = `${ctx.model.provider}/${ctx.model.id}:${pi.getThinkingLevel()}`;
+    const model = `${ctx.model.provider}/${ctx.model.id}`;
+    const thinkingLevel = pi.getThinkingLevel();
     try {
       const { source, prompts } = readSubmission(input, ctx.cwd);
-      const items = prompts.map((text, i) => ({ text, images, source, cwd: ctx.cwd, model, index: i + 1, total: prompts.length }));
+      const items = prompts.map((text, i) => ({ text, images, source, cwd: ctx.cwd, model, thinkingLevel, index: i + 1, total: prompts.length }));
       if (batch) batch.enqueue(items);
       else batch = startBatch(pi, ctx, items, () => { batch = undefined; });
     } catch (error) {
@@ -204,11 +237,12 @@ export default function multi(pi: ExtensionAPI) {
   }
 
   pi.registerEntryRenderer<ItemResult>("multi-result", (entry, { expanded }, theme) => {
-    const { item, text, cost, input, output, models } = entry.data!;
+    const { item, text, cost, input, output, models, sessionId } = entry.data!;
     const fields = [item];
     if (models?.length) fields.push(plainText(models.join(", ")).replace(/\s+/g, " "));
     if (typeof input === "number" && typeof output === "number") fields.push(`↑ ${formatTokens(input)} ↓ ${formatTokens(output)}`);
     fields.push(cost === undefined ? "cost unavailable" : formatCost(cost));
+    if (sessionId) fields.push(sessionId);
     const lines = text.split("\n");
     const preview = !expanded && lines.length > 6 ? [...lines.slice(0, 6), "…"] : lines;
     return new Text([theme.fg("accent", fields.join(" · ")), ...preview].join("\n").trimEnd(), 1, 0);

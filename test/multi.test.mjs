@@ -54,13 +54,14 @@ test("only a whole path to a regular file expands into plan prompts", async t =>
   assert.throws(() => readSubmission("empty", cwd), /no prompts/);
 });
 
-test("multi result headings show models, tokens and cost in order when collapsed or expanded", () => {
+test("multi result headings show models, tokens, cost and session ID in order when collapsed or expanded", () => {
   let render;
   multi({ registerEntryRenderer(_, renderer) { render = renderer; }, on() {}, registerCommand() {} });
   const text = "one\ntwo\nthree\nfour\nfive\nsix\nseven";
   const theme = { fg: (_, value) => value };
   for (const [usage, expected] of [
-    [{ cost: 0.123456, input: 12400, output: 987, models: ["local/first", "local/second"] }, "local/first, local/second · ↑ 12.4K ↓ 987 · $0.123"],
+    [{ cost: 0.123456, input: 12400, output: 987, models: ["local/first", "local/second"], sessionId: "child-session" },
+      "local/first, local/second · ↑ 12.4K ↓ 987 · $0.123 · child-session"],
     [{ cost: 0.0001 }, "<$0.001"],
     [{ cost: 0, input: 0, output: 0, models: [] }, "↑ 0 ↓ 0 · $0.000"],
     [{}, "cost unavailable"],
@@ -145,7 +146,7 @@ switch (prompt) {
   const live = () => until(e => e.method === "setWidget" && e.widgetLines?.join(" ").includes("Streaming supervisor reply"));
   let ready = live();
   await client.prompt("/multi `plan file.md`");
-  await ready;
+  assert.match((await ready).widgetLines[0], /\/multi stop/);
   ready = live();
   await client.prompt("/multi details");
   assert.match((await ready).widgetLines.join(" "), /→ read example.ts/);
@@ -176,18 +177,19 @@ switch (prompt) {
   assert.equal(await readFile(join(dir, "cancelled"), "utf8"), "yes\nyes\n");
   const calls = (await readFile(join(dir, "invocations"), "utf8")).trim().split("\n").map(s => JSON.parse(s));
   assert.deepEqual(calls.map(c => c[0]), ["first", "second", "third", "error.md", "long running prompt", "shutdown.md"]);
-  assert.ok(calls.every(c => c.slice(1, 5).join(" ") === "-p --model local/selected:high -e"));
+  assert.ok(calls.every(c => c.slice(1, 7).join(" ") === "-p --model local/selected --thinking high -e"));
 });
 
-test("multi drains submitted plans in order alongside Pi follow-ups and stops the queue on failure", { timeout: 15_000 }, async t => {
+test("multi edits, reorders and deletes waiting prompts alongside Pi follow-ups and stops on failure", { timeout: 15_000 }, async t => {
   const dir = await tempDir(t);
   const planContents = "first from file\n---\nsecond from file";
   await writeFile(join(dir, "second plan.md"), planContents);
   await writeFile(join(dir, "pi"), `#!/usr/bin/env node
 const fs = require('node:fs');
 const model = process.argv[process.argv.indexOf('--model') + 1];
+const thinking = process.argv[process.argv.indexOf('--thinking') + 1];
 const prompt = fs.readFileSync(0, 'utf8');
-function log(phase) { fs.appendFileSync('order', JSON.stringify([phase, prompt, model]) + '\\n'); }
+function log(phase) { fs.appendFileSync('order', JSON.stringify([phase, prompt, model, thinking]) + '\\n'); }
 log('start');
 const timer = setInterval(() => {
   if (prompt === 'first.md' && !fs.existsSync('release')) return;
@@ -198,7 +200,10 @@ const timer = setInterval(() => {
 }, 10);
 `, { mode: 0o755 });
   const models = ["regular", "selected"].map(id => ({ id, name: id, reasoning: true }));
-  const { client, requests, holdNextRequest } = await startModelSession(t, dir, { local: models }, [], {
+  const alternate = "other/team/queue:fast";
+  const { client, requests, holdNextRequest } = await startModelSession(t, dir, {
+    local: models, other: [{ id: "team/queue:fast", name: "Queue", reasoning: true }],
+  }, [], {
     PATH: dir + ":" + process.env.PATH,
   });
   function notice(pattern) {
@@ -237,14 +242,20 @@ const timer = setInterval(() => {
   function answer(dialog, response) {
     client.process.stdin.write(JSON.stringify({ type: "extension_ui_response", id: dialog.id, ...response }) + "\n");
   }
+  function reply(dialog, response, nextMethod = "select") {
+    const next = nextDialog(nextMethod);
+    answer(dialog, typeof response === "string" ? { value: response } : response);
+    return next;
+  }
 
   let selection = nextDialog("select");
   const viewing = client.prompt("/multi");
-  const picker = await selection;
-  assert.deepEqual(picker.options, ["1. first from file", "2. second from file", "3. third.md", "Resume queue"]);
-  const editing = nextDialog("editor");
-  answer(picker, { value: picker.options[0] });
-  const editor = await editing;
+  let picker = await selection;
+  assert.deepEqual(picker.options, ["1. first from file · local/selected", "2. second from file · local/selected",
+    "3. third.md · local/selected", "Resume queue"]);
+  let actions = await reply(picker, picker.options[0]);
+  assert.deepEqual(actions.options, ["Edit prompt", "Change model…", "Move to position…", "Delete prompt"]);
+  const editor = await reply(actions, "Edit prompt", "editor");
   assert.equal(editor.prefill, "first from file");
   const currentFinished = notice(/Item 1\/1 complete/);
   await writeFile(join(dir, "release"), "");
@@ -252,33 +263,71 @@ const timer = setInterval(() => {
   assert.deepEqual((await order()).map(row => row[0]), ["start", "finish"]);
 
   const edited = "/supervise revised\n---\nkeep this as one prompt";
-  selection = nextDialog("select");
-  answer(editor, { value: edited });
-  const updated = await selection;
-  assert.equal(updated.options[0], "1. /supervise revised --- keep this as one prompt");
-  const editingDirect = nextDialog("editor");
-  answer(updated, { value: updated.options[2] });
-  const direct = await editingDirect;
+  picker = await reply(editor, edited);
+  assert.equal(picker.options[0], "1. /supervise revised --- keep this as one prompt · local/selected");
+  actions = await reply(picker, picker.options[0]);
+  const modelPicker = await reply(actions, "Change model…");
+  assert.equal(modelPicker.options[0], "local/selected");
+  assert.ok(modelPicker.options.includes(alternate));
+  picker = await reply(modelPicker, alternate);
+  assert.equal(picker.options[0], `1. /supervise revised --- keep this as one prompt · ${alternate}`);
+  actions = await reply(picker, picker.options[2]);
+  const cancelledModel = await reply(actions, "Change model…");
+  picker = await reply(cancelledModel, { cancelled: true });
+  assert.equal(picker.options[2], "3. third.md · local/selected");
+  actions = await reply(picker, picker.options[2]);
+  const direct = await reply(actions, "Edit prompt", "editor");
   assert.equal(direct.prefill, "third.md");
-  selection = nextDialog("select");
-  answer(direct, { cancelled: true });
+  picker = await reply(direct, { cancelled: true });
+
+  async function move(from, to) {
+    const actions = await reply(picker, picker.options[from]);
+    const slots = await reply(actions, "Move to position…");
+    assert.deepEqual(slots.options, picker.options.slice(0, -1));
+    return reply(slots, slots.options[to]);
+  }
+  picker = await move(0, 2);
+  assert.deepEqual(picker.options.slice(0, 2), ["1. second from file · local/selected", "2. third.md · local/selected"]);
+  picker = await move(1, 0);
+  assert.deepEqual(picker.options.slice(0, 2), ["1. third.md · local/selected", "2. second from file · local/selected"]);
+
+  async function deleteDialog(row) {
+    const actions = await reply(picker, picker.options[row]);
+    return reply(actions, "Delete prompt", "confirm");
+  }
+  let confirmation = await deleteDialog(1);
+  assert.equal(confirmation.message, "2. second from file · local/selected");
+  picker = await reply(confirmation, { confirmed: false });
+  assert.equal(picker.options[1], "2. second from file · local/selected");
+  confirmation = await deleteDialog(1);
+  picker = await reply(confirmation, { confirmed: true });
+  assert.deepEqual(picker.options, ["1. third.md · local/selected", `2. /supervise revised --- keep this as one prompt · ${alternate}`, "Resume queue"]);
   const complete = notice(/Batch complete/);
-  answer(await selection, { cancelled: true });
+  answer(picker, { cancelled: true }); // Escape closes the list and resumes the queue.
   await viewing;
-  assert.match(await complete, /4 items/);
+  assert.match(await complete, /3 items/);
   assert.equal(await readFile(join(dir, "second plan.md"), "utf8"), planContents);
-  const plans = [["first.md", "local/regular:low"], [edited, "local/selected:high"],
-    ["second from file", "local/selected:high"], ["third.md", "local/selected:high"]];
+  const plans = [["first.md", "local/regular", "low"], ["third.md", "local/selected", "high"], [edited, alternate, "high"]];
   assert.deepEqual(await order(), plans.flatMap(plan => [["start", ...plan], ["finish", ...plan]]));
+  assert.equal((await client.getState()).model.id, "selected");
 
   await rm(join(dir, "release"));
   await client.prompt("/multi first.md");
+  await client.prompt("/multi only waiting prompt");
+  selection = nextDialog("select");
+  const clearing = client.prompt("/multi");
+  picker = await selection;
+  actions = await reply(picker, picker.options[0]);
+  assert.deepEqual(actions.options, ["Edit prompt", "Change model…", "Delete prompt"]);
+  confirmation = await reply(actions, "Delete prompt", "confirm");
+  answer(confirmation, { confirmed: true });
+  await clearing;
   await client.prompt("/multi fail.md");
   await client.prompt("/multi discarded.md");
   const failed = notice(/failed plan/);
   await writeFile(join(dir, "release"), "");
   assert.match(await failed, /fail\.md .*discarded 1 queued prompt/);
-  assert.deepEqual((await order()).slice(8).map(([phase, plan]) => [phase, plan]), [
+  assert.deepEqual((await order()).slice(6).map(([phase, plan]) => [phase, plan]), [
     ["start", "first.md"], ["finish", "first.md"], ["start", "fail.md"],
   ]);
 });
@@ -317,6 +366,9 @@ test("multi mode starts fresh batches from ordinary messages and forwards images
   assert.deepEqual(results.map(({ data }) => [data.input, data.output, data.models]), [
     [1234, 56, ["local/regular-snapshot"]], [1234, 56, ["local/regular-snapshot"]],
   ]);
+  const sessionIds = results.map(({ data }) => data.sessionId);
+  assert.ok(sessionIds.every(id => typeof id === "string" && id.length > 0));
+  assert.equal(new Set([...sessionIds, (await client.getState()).sessionId]).size, 3);
   await client.prompt("/multi off");
   await client.promptAndWait("parent chat");
   assert.match(JSON.stringify(requests.at(-1).messages.at(-1)), /parent chat/);
@@ -345,6 +397,7 @@ test("the headless reporter streams worker details and requests a stop before Pi
         pi.events.emit("subagents:rpc:v1:reply:" + request.requestId, { success: true });
       });
       pi.registerCommand("launch-fixture", { handler: async (_, ctx) => {
+        writeFileSync("session-id", ctx.sessionManager.getSessionId());
         pi.events.emit("subagent:async-started", { id: "worker-1", agent: "ui-worker", asyncDir: ctx.cwd });
         await new Promise(resolve => setTimeout(resolve, 8000));
       }});
@@ -368,7 +421,8 @@ test("the headless reporter streams worker details and requests a stop before Pi
     if (event.type === "detail") child.kill("SIGUSR2");
   }
   assert.deepEqual(await exit, [143, null], diagnostic);
-  assert.deepEqual(events.at(-1), { type: "cost", cost: 0, input: 0, output: 0, models: [] });
+  const sessionId = await readFile(join(dir, "session-id"), "utf8");
+  assert.deepEqual(events.at(-1), { type: "cost", cost: 0, input: 0, output: 0, models: [], sessionId });
   assert.ok(events.some(e => e.type === "activity" && e.text.includes("ui-worker started")));
   assert.ok(events.some(e => e.type === "activity" && e.text.includes("read · ui.tsx · 3 tool calls")));
   assert.ok(events.some(e => e.type === "detail" && e.text.includes("ui.tsx:42")));
