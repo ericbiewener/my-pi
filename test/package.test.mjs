@@ -12,7 +12,7 @@ test("Pi discovers the package extensions and can enable each one independently"
   const source = fileURLToPath(new URL("../", import.meta.url));
   const expected = {
     "extensions/auto-update/index.ts": [],
-    "extensions/multi/index.ts": ["multi"],
+    "extensions/fresh/index.ts": ["fresh"],
     "extensions/tui/index.ts": ["footer-colors", "model-colors"],
     "extensions/skill-models/index.ts": ["skill-models"],
     "extensions/supervise-models/index.ts": [],

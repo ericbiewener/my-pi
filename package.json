@@ -6,7 +6,7 @@
   "pi": {
     "extensions": [
       "./extensions/auto-update/index.ts",
-      "./extensions/multi/index.ts",
+      "./extensions/fresh/index.ts",
       "./extensions/skill-models/index.ts",
       "./extensions/supervise-models/index.ts",
       "./extensions/vision-fallback/index.ts",

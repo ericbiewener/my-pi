@@ -61,10 +61,10 @@ function parsePlan(contents: string, path: string) {
   return prompts.map(prompt => resolveImages(prompt, file));
 }
 
-// The standalone pi-multi runner takes a plan file.
+// The standalone pi-fresh runner takes a plan file.
 export async function readPlan(args: string, cwd: string) {
   const path = planPath(args, cwd);
-  if (!path) throw new Error("Usage: /multi <file>");
+  if (!path) throw new Error("Usage: /fresh <file>");
   return parsePlan(await readFile(path, "utf8"), path);
 }
 

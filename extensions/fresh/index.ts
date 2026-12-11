@@ -1,14 +1,21 @@
+import { existsSync } from "node:fs";
 import type { ImageContent } from "@earendil-works/pi-ai";
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { type EntryRenderer, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext, SessionManager } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
+import { isObject } from "../../lib/config.ts";
 import { readSubmission } from "../../lib/read-plan.ts";
 import { reportError } from "../../lib/report-error.ts";
 import { formatCost, formatTokens } from "../../lib/session-usage.ts";
-import type { MultiEvent, MultiUsage } from "./reporter.ts";
+import type { FreshEvent, FreshUsage } from "./reporter.ts";
 import { type ChildPrompt, plainText, startPrompt } from "./runner.ts";
 
-type ItemResult = { item: string; text: string } & Partial<MultiUsage>;
+type ItemResult = { item: string; text: string } & Partial<FreshUsage>;
 type Prompt = ChildPrompt & { source?: string; index: number; total: number };
+
+// Saved parent sessions can contain entries written before the extension was renamed.
+function matchesEntry(customType: string, kind: "session" | "result" | "mode") {
+  return customType === `fresh-${kind}` || customType === `multi-${kind}`;
+}
 
 function preview(text: string) {
   const line = plainText(text).replace(/\s+/g, " ").trim();
@@ -29,7 +36,8 @@ async function changeModel(ctx: ExtensionContext, prompt: Prompt, signal: AbortS
 function startBatch(pi: ExtensionAPI, ctx: ExtensionContext, prompts: Prompt[], onDone: () => void) {
   let [active, ...pending] = prompts;
   let runner: ReturnType<typeof startPrompt> | undefined;
-  let usage: MultiUsage | undefined;
+  let activeSessionId: string | undefined;
+  let usage: FreshUsage | undefined;
   let recent = "";
   let workerDetail = "";
   let expanded = false;
@@ -45,11 +53,11 @@ function startBatch(pi: ExtensionAPI, ctx: ExtensionContext, prompts: Prompt[], 
   function label() { return preview(active.source ?? active.text); }
 
   function recordResult(text: string) {
-    pi.appendEntry<ItemResult>("multi-result", { item: item(), text, ...usage });
+    pi.appendEntry<ItemResult>("fresh-result", { item: item(), text, ...usage });
     if (usage) {
       pi.sendMessage({
-        customType: "multi-cost",
-        content: `/multi ${label()} · ${item()} · recorded session cost ${usage.cost} USD`,
+        customType: "fresh-cost",
+        content: `/fresh ${label()} · ${item()} · recorded session cost ${usage.cost} USD`,
         display: false,
       }, { triggerTurn: false });
     }
@@ -57,12 +65,12 @@ function startBatch(pi: ExtensionAPI, ctx: ExtensionContext, prompts: Prompt[], 
 
   function render() {
     if (disposed) return;
-    const controls = stopping ? "stopping" : pause ? "queue editor open" : "/multi · /multi details · /multi stop";
+    const controls = stopping ? "stopping" : pause ? "queue editor open" : "/fresh · /fresh details · /fresh stop";
     const queued = pending.length ? ` · ${pending.length} queued` : "";
     const heading = `${item()}${!runner && finished ? " complete" : ""} · ${label()}${queued} · ${controls}`;
     const lines = recent.trim().split("\n").slice(expanded ? -14 : -4);
     if (expanded && workerDetail) lines.push(...workerDetail.split("\n").slice(-4));
-    ctx.ui.setWidget("multi", [heading, ...lines.map(line => line.slice(-400))]);
+    ctx.ui.setWidget("fresh", [heading, ...lines.map(line => line.slice(-400))]);
   }
 
   function cancel() {
@@ -125,9 +133,17 @@ function startBatch(pi: ExtensionAPI, ctx: ExtensionContext, prompts: Prompt[], 
     }
   }
 
-  function onEvent(event: MultiEvent) {
+  function onEvent(event: FreshEvent) {
     if (disposed) return;
     switch (event.type) {
+      case "ready":
+        activeSessionId = event.sessionId;
+        if (event.sessionId && event.sessionFile) {
+          pi.appendEntry("fresh-session", {
+            sessionId: event.sessionId, sessionFile: event.sessionFile, label: `${item()} · ${preview(active.text)}`,
+          });
+        }
+        return;
       case "text":
         recent = (recent + plainText(event.text)).slice(-8000);
         break;
@@ -156,6 +172,7 @@ function startBatch(pi: ExtensionAPI, ctx: ExtensionContext, prompts: Prompt[], 
         render();
         const exit = await runner.closed;
         runner = undefined;
+        activeSessionId = undefined;
         if (disposed) return;
         if (!exit.success || stopping) {
           if (usage) recordResult(stopping ? "Stopped" : "Session ended without a result");
@@ -164,7 +181,7 @@ function startBatch(pi: ExtensionAPI, ctx: ExtensionContext, prompts: Prompt[], 
         }
         recordResult(exit.text);
         finished++;
-        pi.events.emit("multi:item-complete", { index: active.index, total: active.total, elapsedMs: performance.now() - started });
+        pi.events.emit("fresh:item-complete", { index: active.index, total: active.total, elapsedMs: performance.now() - started });
         ctx.ui.notify(`${item()} complete`, "info");
 
         if (pause) { render(); await pause; }
@@ -185,7 +202,7 @@ function startBatch(pi: ExtensionAPI, ctx: ExtensionContext, prompts: Prompt[], 
     } finally {
       dialogs.abort();
       clearTimeout(timer);
-      if (!disposed) ctx.ui.setWidget("multi", undefined);
+      if (!disposed) ctx.ui.setWidget("fresh", undefined);
       disposed = true;
       onDone();
     }
@@ -198,10 +215,11 @@ function startBatch(pi: ExtensionAPI, ctx: ExtensionContext, prompts: Prompt[], 
 
   const closed = Promise.resolve().then(runQueue);
   return {
+    get activeSessionId() { return activeSessionId; },
     enqueue(next: Prompt[]) {
       if (stopping) return reportError(ctx, "The batch is stopping. Submit the prompts after it stops.");
       pending = pending.concat(next);
-      ctx.ui.notify(`Queued /multi ${preview(next[0].source ?? next[0].text)} · ${pending.length} waiting`, "info");
+      ctx.ui.notify(`Queued /fresh ${preview(next[0].source ?? next[0].text)} · ${pending.length} waiting`, "info");
       render();
     },
     editQueue, cancel,
@@ -214,16 +232,44 @@ function startBatch(pi: ExtensionAPI, ctx: ExtensionContext, prompts: Prompt[], 
   };
 }
 
-export default function multi(pi: ExtensionAPI) {
+async function resumeChild(ctx: ExtensionCommandContext, batch?: ReturnType<typeof startBatch>) {
+  const children = new Map<string, { label: string; file?: string }>();
+  for (const entry of ctx.sessionManager.getEntries()) {
+    if (entry.type !== "custom" || !isObject(entry.data)) continue;
+    const { sessionId, sessionFile, label, item, text } = entry.data;
+    if (typeof sessionId !== "string" || !sessionId || sessionId === batch?.activeSessionId) continue;
+    if (matchesEntry(entry.customType, "session") && typeof sessionFile === "string" && typeof label === "string") {
+      children.set(sessionId, { label, file: sessionFile });
+    } else if (matchesEntry(entry.customType, "result") && !children.has(sessionId) && typeof item === "string" && typeof text === "string") {
+      // Older results have the session ID and the response, but no saved path or prompt.
+      children.set(sessionId, { label: `${item} · ${preview(text)}` });
+    }
+  }
+  if (!children.size) return ctx.ui.notify("No /fresh child sessions are ready to resume in this session.", "info");
+
+  const sessions = [...children.entries()].reverse();
+  const rows = sessions.map(([, child], i) => `${i + 1}. ${child.label}`);
+  const title = batch ? "Resume a child session (switching stops the current queue)" : "Resume a child session";
+  const choice = await ctx.ui.select(title, rows);
+  const selected = choice && sessions[rows.indexOf(choice)];
+  if (!selected) return;
+  const [id, child] = selected;
+  const file = child.file && existsSync(child.file) ? child.file
+    : SessionManager.findById(ctx.cwd, id, ctx.sessionManager.getSessionDir()) ?? SessionManager.findById(ctx.cwd, id);
+  if (!file) return ctx.ui.notify(`Could not find the saved /fresh session ${id}.`, "warning");
+  await ctx.switchSession(file);
+}
+
+export default function fresh(pi: ExtensionAPI) {
   let batch: ReturnType<typeof startBatch> | undefined;
   let modeEnabled = false;
 
   function showMode(ctx: ExtensionContext) {
-    ctx.ui.setStatus("multi-mode", modeEnabled ? "multi mode" : undefined);
+    ctx.ui.setStatus("fresh-mode", modeEnabled ? "fresh mode" : undefined);
   }
 
   function submit(input: string, ctx: ExtensionContext, images?: ImageContent[]) {
-    if (!ctx.model) return reportError(ctx, "/multi needs an active model.");
+    if (!ctx.model) return reportError(ctx, "/fresh needs an active model.");
     const model = `${ctx.model.provider}/${ctx.model.id}`;
     const thinkingLevel = pi.getThinkingLevel();
     try {
@@ -236,7 +282,7 @@ export default function multi(pi: ExtensionAPI) {
     }
   }
 
-  pi.registerEntryRenderer<ItemResult>("multi-result", (entry, { expanded }, theme) => {
+  const renderResult: EntryRenderer<ItemResult> = (entry, { expanded }, theme) => {
     const { item, text, cost, input, output, models, sessionId } = entry.data!;
     const fields = [item];
     if (models?.length) fields.push(plainText(models.join(", ")).replace(/\s+/g, " "));
@@ -246,13 +292,15 @@ export default function multi(pi: ExtensionAPI) {
     const lines = text.split("\n");
     const preview = !expanded && lines.length > 6 ? [...lines.slice(0, 6), "…"] : lines;
     return new Text([theme.fg("accent", fields.join(" · ")), ...preview].join("\n").trimEnd(), 1, 0);
-  });
+  };
+  pi.registerEntryRenderer("fresh-result", renderResult);
+  pi.registerEntryRenderer("multi-result", renderResult);
 
   pi.on("session_start", (_event, ctx) => {
     modeEnabled = false;
     if (!ctx.hasUI) return;
     for (const entry of ctx.sessionManager.getEntries()) {
-      if (entry.type === "custom" && entry.customType === "multi-mode") modeEnabled = entry.data === true;
+      if (entry.type === "custom" && matchesEntry(entry.customType, "mode")) modeEnabled = entry.data === true;
     }
     showMode(ctx);
   });
@@ -264,24 +312,25 @@ export default function multi(pi: ExtensionAPI) {
     return { action: "handled" };
   });
 
-  pi.registerCommand("multi", {
-    description: "View or edit the queue. /multi on or off switches multi mode. /multi <prompt or file> queues once.",
+  pi.registerCommand("fresh", {
+    description: "View or edit the queue. /fresh resume opens a child session. /fresh on or off switches fresh mode. /fresh <prompt or file> queues once.",
     async handler(args, ctx) {
       const command = args.trim();
-      if (!ctx.hasUI) return reportError(ctx, "Run pi-multi <plan file> from the shell.");
+      if (!ctx.hasUI) return reportError(ctx, "Run pi-fresh <plan file> from the shell.");
+      if (command === "resume") return resumeChild(ctx, batch);
       if (command === "on" || command === "off") {
         const enabled = command === "on";
-        if (enabled !== modeEnabled) pi.appendEntry("multi-mode", enabled);
+        if (enabled !== modeEnabled) pi.appendEntry("fresh-mode", enabled);
         modeEnabled = enabled;
         showMode(ctx);
-        return ctx.ui.notify(enabled ? "Multi mode on · messages go to the queue · /multi off to exit" : "Multi mode off · messages go to this conversation", "info");
+        return ctx.ui.notify(enabled ? "Fresh mode on · messages go to the queue · /fresh off to exit" : "Fresh mode off · messages go to this conversation", "info");
       }
       if (!command || command === "queue") {
         if (batch) return batch.editQueue();
-        return ctx.ui.notify("The /multi queue is empty.", "info");
+        return ctx.ui.notify("The /fresh queue is empty.", "info");
       }
       if (command === "stop" || command === "details") {
-        if (!batch) return ctx.ui.notify("The /multi queue is empty.", "info");
+        if (!batch) return ctx.ui.notify("The /fresh queue is empty.", "info");
         return command === "stop" ? batch.cancel() : batch.toggleDetails();
       }
       submit(command, ctx);

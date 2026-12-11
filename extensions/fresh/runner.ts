@@ -7,7 +7,7 @@ import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import type { ImageContent, ModelThinkingLevel } from "@earendil-works/pi-ai";
-import type { MultiEvent } from "./reporter.ts";
+import type { FreshEvent } from "./reporter.ts";
 
 export function plainText(text: string) {
   return stripVTControlCharacters(text).replace(/[\x00-\x08\x0b-\x1f\x7f]/g, "");
@@ -15,11 +15,11 @@ export function plainText(text: string) {
 
 export type ChildPrompt = { text: string; images?: ImageContent[]; model: string; thinkingLevel: ModelThinkingLevel; cwd: string };
 
-export function startPrompt(prompt: ChildPrompt, onEvent: (event: MultiEvent) => void) {
+export function startPrompt(prompt: ChildPrompt, onEvent: (event: FreshEvent) => void) {
   if (!prompt.images?.length) return spawnPrompt(prompt, onEvent, []);
 
   // Pi accepts image attachments as @file arguments alongside the prompt on stdin.
-  const directory = mkdtempSync(join(tmpdir(), "pi-multi-images-"));
+  const directory = mkdtempSync(join(tmpdir(), "pi-fresh-images-"));
   const cleanup = () => rmSync(directory, { recursive: true, force: true });
   try {
     const files = prompt.images.map((image, i) => {
@@ -35,11 +35,11 @@ export function startPrompt(prompt: ChildPrompt, onEvent: (event: MultiEvent) =>
   }
 }
 
-function spawnPrompt(prompt: ChildPrompt, onEvent: (event: MultiEvent) => void, fileArgs: string[]) {
+function spawnPrompt(prompt: ChildPrompt, onEvent: (event: FreshEvent) => void, fileArgs: string[]) {
   const reporter = fileURLToPath(new URL("./reporter.ts", import.meta.url));
   const child = spawn("pi", ["-p", "--model", prompt.model, "--thinking", prompt.thinkingLevel, "-e", reporter, ...fileArgs], {
     cwd: prompt.cwd,
-    env: { ...process.env, PI_MULTI_EVENTS: "1", PI_MULTI_READY: "" },
+    env: { ...process.env, PI_FRESH_EVENTS: "1", PI_FRESH_READY: "" },
     stdio: ["pipe", "pipe", "pipe", "pipe"],
   });
   let ready = false;
@@ -66,7 +66,7 @@ function spawnPrompt(prompt: ChildPrompt, onEvent: (event: MultiEvent) => void, 
   child.stderr!.setEncoding("utf8").on("data", chunk => { diagnostic = (diagnostic + plainText(chunk)).slice(-4000); });
   const progress = createInterface({ input: child.stdio[3] as Readable, crlfDelay: Infinity });
   progress.on("line", line => {
-    let event: MultiEvent;
+    let event: FreshEvent;
     try { event = JSON.parse(line); }
     catch {
       failure = "Invalid progress event from pi.";
@@ -74,7 +74,7 @@ function spawnPrompt(prompt: ChildPrompt, onEvent: (event: MultiEvent) => void, 
       return;
     }
     if (event.type === "ready") ready = true;
-    else onEvent(event);
+    onEvent(event);
   });
   const closed = new Promise<{ success: boolean; diagnostic: string; text: string }>(resolve => {
     child.once("close", (code, signal) => {

@@ -9,18 +9,18 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { isObject } from "../../lib/config.ts";
 import { formatCost, sessionUsage } from "../../lib/session-usage.ts";
 
-export type MultiUsage = { cost: number; input?: number; output?: number; models?: string[]; sessionId?: string };
+export type FreshUsage = { cost: number; input?: number; output?: number; models?: string[]; sessionId?: string };
 
-export type MultiEvent =
-  | { type: "ready" }
-  | ({ type: "cost" } & MultiUsage)
+export type FreshEvent =
+  | { type: "ready"; sessionId?: string; sessionFile?: string }
+  | ({ type: "cost" } & FreshUsage)
   | { type: "text" | "activity" | "detail"; text: string };
 
 type Worker = { name: string; directory: string; lastActivity?: string; lastDetail?: string };
 
 export default function reportBatchProgress(pi: ExtensionAPI) {
-  const ready = process.env.PI_MULTI_READY;
-  const events = process.env.PI_MULTI_EVENTS === "1"
+  const ready = process.env.PI_FRESH_READY;
+  const events = process.env.PI_FRESH_EVENTS === "1"
     ? createWriteStream("", { fd: 3, autoClose: false }) : undefined;
   if (!ready && !events) return;
   const workers = new Map<string, Worker>();
@@ -125,10 +125,12 @@ export default function reportBatchProgress(pi: ExtensionAPI) {
     try { await Promise.all([...workers.keys()].map(stopWorker)); }
     finally { process.kill(process.pid, "SIGTERM"); }
   }
-  pi.on("session_start", () => {
+  pi.on("session_start", (_event, ctx) => {
     process.on("SIGUSR2", cancel);
     if (ready) writeFileSync(ready, String(process.pid));
-    else events!.write(JSON.stringify({ type: "ready" } satisfies MultiEvent) + "\n");
+    else events!.write(JSON.stringify({
+      type: "ready", sessionId: ctx.sessionManager.getSessionId(), sessionFile: ctx.sessionManager.getSessionFile(),
+    } satisfies FreshEvent) + "\n");
   });
   pi.on("session_shutdown", async (_event, ctx) => {
     closed = true;
@@ -138,10 +140,10 @@ export default function reportBatchProgress(pi: ExtensionAPI) {
     const usage = sessionUsage(ctx.sessionManager.getEntries());
     if (events) {
       const sessionId = ctx.sessionManager.getSessionId();
-      events.end(JSON.stringify({ type: "cost", ...usage, models: [...models], sessionId } satisfies MultiEvent) + "\n");
+      events.end(JSON.stringify({ type: "cost", ...usage, models: [...models], sessionId } satisfies FreshEvent) + "\n");
       await finished(events);
     } else {
-      process.stderr.write(`pi-multi: session cost ${formatCost(usage.cost)}\n`);
+      process.stderr.write(`pi-fresh: session cost ${formatCost(usage.cost)}\n`);
     }
   });
 }

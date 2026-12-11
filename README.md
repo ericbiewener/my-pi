@@ -5,7 +5,7 @@ One Pi package with six independently selectable extensions.
 | Extension | What it does |
 | --- | --- |
 | [auto-update](extensions/auto-update/) | Updates Pi and its installed packages in the background on interactive startup |
-| [multi](extensions/multi/) | Queues prompts from text or Markdown files and runs each in a fresh session |
+| [fresh](extensions/fresh/) | Queues prompts from text or Markdown files and runs each in a fresh session |
 | [tui](extensions/tui/) | Customizes the prompt, working indicator, and two-row footer |
 | [skill-models](extensions/skill-models/) | Pins a model to a skill and restores the session model afterward |
 | [supervise-models](extensions/supervise-models/) | Selects the primary model for `/supervise` from an ordered list |
@@ -29,31 +29,33 @@ The extension hides Pi’s **Update Available** and **Package Updates Available*
 
 Offline launches, noninteractive sessions, and in-session commands such as `/reload` skip the update. Setting `PI_SKIP_VERSION_CHECK=1` also skips it. To turn off background updates, deselect **auto-update** in `pi config`.
 
-## Queue and edit prompts
+## Queue prompts in fresh sessions
 
-Run `/multi on` to send messages directly to the multi queue. The footer shows **multi mode** while it’s on. Type a prompt or a plan file path and submit it with Enter or your Pi follow-up key. Use `/multi` to view and edit waiting prompts.
+Run `/fresh on` to queue each prompt for its own Pi session. The footer shows **fresh mode** while it’s on. Type a prompt or a plan file path and submit it with Enter or your Pi follow-up key. Use `/fresh` to view and edit waiting prompts.
 
-`/multi off` sends subsequent messages to the current conversation. Already queued prompts keep running. Pi remembers the mode when you reload or resume this session. New sessions start with it off.
+`/fresh off` sends subsequent messages to the current conversation. Already queued prompts keep running. Pi remembers the mode when you reload or resume this session. New sessions start with it off.
 
 You can also submit one item explicitly from ordinary chat.
 
 ```text
-/multi `/Users/ebiewener/Sync/Work Notes/Agent Plans/Opal Web UI.md`
-/multi Review the new footer on a narrow terminal.
-/multi queue
+/fresh `/Users/ebiewener/Sync/Work Notes/Agent Plans/Opal Web UI.md`
+/fresh Review the new footer on a narrow terminal.
+/fresh queue
 ```
 
 If the entire argument names an existing file, Pi reads it immediately and queues each section separated by `---` on its own line. Pi trims each section and skips empty ones. Paths can be bare or wrapped in quotes or backticks. Relative plan paths resolve from the project directory. Relative Markdown image links resolve from the plan file. Any other text becomes a single prompt, including multiline text containing `---`.
 
-Open `/multi` (or `/multi queue`) to see waiting prompts in execution order alongside their assigned models. Select a prompt and choose **Edit prompt**, **Change model…**, **Move to position…**, or **Delete prompt**. A model change applies only to that item. To move it, pick its final numbered position. To delete it, confirm the selected prompt. Changes apply to the queued copy. The active prompt keeps running while the list is open. Choose **Resume queue** or press Escape in the list to let the next prompt start.
+Open `/fresh` (or `/fresh queue`) to see waiting prompts in execution order alongside their assigned models. Select a prompt and choose **Edit prompt**, **Change model…**, **Move to position…**, or **Delete prompt**. A model change applies only to that item. To move it, pick its final numbered position. To delete it, confirm the selected prompt. Changes apply to the queued copy. The active prompt keeps running while the list is open. Choose **Resume queue** or press Escape in the list to let the next prompt start.
 
 Submit more prompts or files with Enter or your Pi follow-up key. Each prompt runs in its own `pi -p` process from your PATH, in the project where you submitted it. The item starts with the model and thinking level selected at submission. If you change its model, Pi keeps the requested thinking level when supported and adjusts it to the model’s capabilities otherwise. Leading commands and templates such as `/supervise` use the child’s normal headless configuration. The runner waits for that process to exit successfully before starting the next prompt. Headless `pi-subagents` handles worker results and supervisor follow-ups.
 
-The current Pi session shows the item number, live supervisor text, tool calls and worker activity. Use `/multi details` to expand or collapse recent activity and the latest available worker detail. Each completed response shows the model that answered, input (↑) and output (↓) tokens, the cost, and the child session ID, for example `Item 2/3 · openai/gpt-5 · ↑ 12.4K ↓ 850 · $0.084 · <session-id>`. If the child uses multiple models for its replies, the heading lists each one. Token and cost totals use the same records as the child’s footer, including worker usage recorded by tools. You can ask the parent agent about costs on a later turn. Pi can estimate costs from model pricing. When running `pi-multi` from the shell, each child prints its cost to stderr.
+The current Pi session shows the item number, live supervisor text, tool calls and worker activity. Use `/fresh details` to expand or collapse recent activity and the latest available worker detail. Each completed response shows the model that answered, input (↑) and output (↓) tokens, the cost, and the child session ID, for example `Item 2/3 · openai/gpt-5 · ↑ 12.4K ↓ 850 · $0.084 · <session-id>`. If the child uses multiple models for its replies, the heading lists each one. Token and cost totals use the same records as the child’s footer, including worker usage recorded by tools. You can ask the parent agent about costs on a later turn. Pi can estimate costs from model pricing. When running `pi-fresh` from the shell, each child prints its cost to stderr.
 
-After each successful item, the parent shows an `Item 2/3 complete` notice and emits `multi:item-complete` on `pi.events` with `{ index, total, elapsedMs }`. Notification extensions can subscribe to this event for desktop alerts. The personal Ghostty Tab wrapper uses the same focus, minimum duration, bell, and desktop notification settings as for normal turns.
+Run `/fresh resume` in the parent session to pick a child conversation, newest first. Select a prompt to continue in that child with its history, or press Escape to stay in the parent. The active child becomes available when it stops. Switching to a child while the queue is running cancels the remaining work.
 
-Use `/multi stop` to cancel the active prompt and discard waiting prompts. Leaving the session or reloading also cancels the queue. Cancellation requests a stop for tracked detached workers before ending the current child process. If a prompt fails, the queue stops there.
+After each successful item, the parent shows an `Item 2/3 complete` notice and emits `fresh:item-complete` on `pi.events` with `{ index, total, elapsedMs }`. Notification extensions can subscribe to this event for desktop alerts. The personal Ghostty Tab wrapper uses the same focus, minimum duration, bell, and desktop notification settings as for normal turns.
+
+Use `/fresh stop` to cancel the active prompt and discard waiting prompts. Leaving the session or reloading also cancels the queue. Cancellation requests a stop for tracked detached workers before ending the current child process. If a prompt fails, the queue stops there.
 
 ## Supervise an implementation
 

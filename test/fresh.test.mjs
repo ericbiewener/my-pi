@@ -7,12 +7,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
-import multi from "../extensions/multi/index.ts";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
+import fresh from "../extensions/fresh/index.ts";
 import { readPlan, readSubmission } from "../lib/read-plan.ts";
 import { startModelSession } from "./model-session.mjs";
 
 async function tempDir(t) {
-  const dir = await mkdtemp(join(tmpdir(), "pi-multi-"));
+  const dir = await mkdtemp(join(tmpdir(), "pi-fresh-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
@@ -54,9 +55,11 @@ test("only a whole path to a regular file expands into plan prompts", async t =>
   assert.throws(() => readSubmission("empty", cwd), /no prompts/);
 });
 
-test("multi result headings show models, tokens, cost and session ID in order when collapsed or expanded", () => {
-  let render;
-  multi({ registerEntryRenderer(_, renderer) { render = renderer; }, on() {}, registerCommand() {} });
+test("fresh result headings show models, tokens, cost and session ID in order when collapsed or expanded", () => {
+  const renderers = new Map();
+  fresh({ registerEntryRenderer(type, renderer) { renderers.set(type, renderer); }, on() {}, registerCommand() {} });
+  const render = renderers.get("fresh-result");
+  assert.equal(renderers.get("multi-result"), render);
   const text = "one\ntwo\nthree\nfour\nfive\nsix\nseven";
   const theme = { fg: (_, value) => value };
   for (const [usage, expected] of [
@@ -75,19 +78,67 @@ test("multi result headings show models, tokens, cost and session ID in order wh
   }
 });
 
-test("multi presents a child batch in the original session and forwards cancellation", { timeout: 15_000 }, async t => {
+test("fresh resume resolves older results by child ID and handles missing transcripts", async t => {
+  const dir = await tempDir(t);
+  t.mock.property(process, "env", { ...process.env, PI_CODING_AGENT_DIR: dir });
+  const child = SessionManager.create(dir, join(dir, "sessions"));
+  child.appendMessage({ role: "user", content: "Original child prompt", timestamp: Date.now() });
+  const entries = [
+    { type: "custom", customType: "fresh-result", data: { item: "Item 1/1", text: "No ID" } },
+    { type: "custom", customType: "multi-result", data: { sessionId: child.getSessionId(), item: "Item 1/1", text: "Previous answer" } },
+  ];
+  let command;
+  fresh({ registerEntryRenderer() {}, on() {}, registerCommand(_, options) { command = options.handler; } });
+  const switched = [];
+  const notices = [];
+  const menus = [];
+  const ctx = {
+    hasUI: true, cwd: dir,
+    sessionManager: {
+      getSessionDir: () => child.getSessionDir(),
+      getEntries: () => entries,
+    },
+    ui: {
+      select: (_, options) => {
+        menus.push(options);
+        return options[0];
+      },
+      notify: (message, level) => notices.push([message, level]),
+    },
+    switchSession: file => switched.push(file),
+  };
+  await command("resume", ctx);
+  assert.deepEqual(menus.at(-1), ["1. Item 1/1 · Previous answer"]);
+  assert.deepEqual(switched, [child.getSessionFile()]);
+  entries.unshift({ type: "custom", customType: "multi-session", data: {
+    sessionId: child.getSessionId(), sessionFile: child.getSessionFile(), label: "Item 1/1 · Original child prompt",
+  } });
+  await command("resume", ctx);
+  assert.deepEqual(menus.at(-1), ["1. Item 1/1 · Original child prompt"]);
+  assert.deepEqual(switched, [child.getSessionFile(), child.getSessionFile()]);
+  await rm(child.getSessionFile());
+  await command("resume", ctx);
+  assert.equal(switched.length, 2);
+  assert.deepEqual(notices, [[`Could not find the saved /fresh session ${child.getSessionId()}.`, "warning"]]);
+});
+
+test("fresh presents a child batch in the original session and forwards cancellation", { timeout: 15_000 }, async t => {
   const dir = await tempDir(t);
   const bin = join(dir, "bin");
   await mkdir(bin);
   await writeFile(join(dir, "success.md"), "first\n---\nsecond\n---\nthird");
   await writeFile(join(dir, "plan file.md"), "long running prompt");
+  const interrupted = SessionManager.create(dir, join(dir, "children"));
+  interrupted.appendMessage({ role: "user", content: "long running prompt", timestamp: Date.now() });
   await writeFile(join(bin, "pi"), `#!/usr/bin/env node
 const fs = require('node:fs');
 const prompt = fs.readFileSync(0, 'utf8');
 fs.appendFileSync('invocations', JSON.stringify([prompt, ...process.argv.slice(2)]) + '\\n');
 function report(event) { fs.writeSync(3, JSON.stringify(event) + '\\n'); }
 process.on('SIGUSR2', () => { fs.appendFileSync('cancelled', 'yes\\n'); process.exit(143); });
-report({ type: 'ready' });
+report(prompt === 'long running prompt'
+  ? { type: 'ready', sessionId: ${JSON.stringify(interrupted.getSessionId())}, sessionFile: ${JSON.stringify(interrupted.getSessionFile())} }
+  : { type: 'ready' });
 report({ type: 'activity', text: '→ read example.ts' });
 report({ type: 'text', text: 'Streaming supervisor reply' });
 switch (prompt) {
@@ -102,11 +153,11 @@ switch (prompt) {
   await writeFile(fixture, `
     import { appendFileSync } from "node:fs";
     export default function(pi) {
-      pi.events.on("multi:item-complete", event => {
+      pi.events.on("fresh:item-complete", event => {
         appendFileSync("completions", JSON.stringify(event) + "\\n");
       });
       pi.registerCommand("results", { handler: async (_,ctx) => {
-        const results = ctx.sessionManager.getEntries().filter(e => e.customType === "multi-result");
+        const results = ctx.sessionManager.getEntries().filter(e => e.customType === "fresh-result");
         ctx.ui.notify(JSON.stringify(results.map(e => e.data)), "info");
       } });
     }
@@ -129,7 +180,7 @@ switch (prompt) {
     if (event.method === "notify" && /^Item .* complete$/.test(event.message)) itemNotices.push(event.message);
   });
   const complete = notice(/Batch complete/);
-  await client.prompt("/multi success.md");
+  await client.prompt("/fresh success.md");
   await complete;
   const results = notice(/Finished the fixture/);
   await client.prompt("/results");
@@ -140,21 +191,24 @@ switch (prompt) {
   ]);
 
   const error = notice(/worker request failed/);
-  await client.prompt("/multi error.md");
+  await client.prompt("/fresh error.md");
   assert.equal((await error).notifyType, "error");
 
   const live = () => until(e => e.method === "setWidget" && e.widgetLines?.join(" ").includes("Streaming supervisor reply"));
   let ready = live();
-  await client.prompt("/multi `plan file.md`");
-  assert.match((await ready).widgetLines[0], /\/multi stop/);
+  await client.prompt("/fresh `plan file.md`");
+  assert.match((await ready).widgetLines[0], /\/fresh stop/);
+  const noChildren = notice(/No \/fresh child sessions/);
+  await client.prompt("/fresh resume");
+  await noChildren;
   ready = live();
-  await client.prompt("/multi details");
+  await client.prompt("/fresh details");
   assert.match((await ready).widgetLines.join(" "), /→ read example.ts/);
   const queued = notice(/Queued .*later.md/);
-  await client.prompt("/multi later.md", undefined, "followUp");
+  await client.prompt("/fresh later.md", undefined, "followUp");
   await queued;
   const stopped = notice(/Batch stopped/);
-  await client.prompt("/multi stop");
+  await client.prompt("/fresh stop");
   assert.match((await stopped).message, /discarded 1 queued prompt/);
   assert.equal((await client.getState()).sessionId, session);
   assert.equal(requests.length, 0);
@@ -166,10 +220,17 @@ switch (prompt) {
   assert.doesNotMatch(messages, /Finished the fixture/);
 
   ready = live();
-  await client.prompt("/multi shutdown.md");
+  await client.prompt("/fresh shutdown.md");
   await ready;
-  await client.prompt("/multi discard-on-shutdown.md");
-  await client.newSession();
+  await client.prompt("/fresh discard-on-shutdown.md");
+  const selection = until(e => e.method === "select");
+  const resuming = client.prompt("/fresh resume");
+  const picker = await selection;
+  assert.match(picker.title, /stops the current queue/);
+  assert.deepEqual(picker.options, ["1. Item 1/1 · long running prompt"]);
+  client.process.stdin.write(JSON.stringify({ type: "extension_ui_response", id: picker.id, value: picker.options[0] }) + "\n");
+  await resuming;
+  assert.equal((await client.getState()).sessionId, interrupted.getSessionId());
   assert.deepEqual(itemNotices, ["Item 1/3 complete", "Item 2/3 complete", "Item 3/3 complete"]);
   const completions = (await readFile(join(dir, "completions"), "utf8")).trim().split("\n").map(s => JSON.parse(s));
   assert.deepEqual(completions.map(e => [e.index, e.total]), [[1, 3], [2, 3], [3, 3]]);
@@ -180,7 +241,7 @@ switch (prompt) {
   assert.ok(calls.every(c => c.slice(1, 7).join(" ") === "-p --model local/selected --thinking high -e"));
 });
 
-test("multi edits, reorders and deletes waiting prompts alongside Pi follow-ups and stops on failure", { timeout: 15_000 }, async t => {
+test("fresh edits, reorders and deletes waiting prompts alongside Pi follow-ups and stops on failure", { timeout: 15_000 }, async t => {
   const dir = await tempDir(t);
   const planContents = "first from file\n---\nsecond from file";
   await writeFile(join(dir, "second plan.md"), planContents);
@@ -216,7 +277,7 @@ const timer = setInterval(() => {
   const order = async () => (await readFile(join(dir, "order"), "utf8")).trim().split("\n").map(line => JSON.parse(line));
 
   await client.setThinkingLevel("low");
-  await client.prompt("/multi first.md");
+  await client.prompt("/fresh first.md");
   await client.setModel("local", "selected");
   await client.setThinkingLevel("high");
   const held = holdNextRequest();
@@ -225,10 +286,10 @@ const timer = setInterval(() => {
   await held.started.promise;
   try {
     await client.prompt("ordinary follow-up", undefined, "followUp");
-    await client.prompt("/multi on");
+    await client.prompt("/fresh on");
     assert.equal(await client.prompt(join(dir, "second plan.md"), undefined, "followUp"), "handled");
     assert.equal(await client.prompt("third.md", undefined, "steer"), "handled");
-    await client.prompt("/multi off");
+    await client.prompt("/fresh off");
   } finally {
     held.release.resolve();
   }
@@ -249,7 +310,7 @@ const timer = setInterval(() => {
   }
 
   let selection = nextDialog("select");
-  const viewing = client.prompt("/multi");
+  const viewing = client.prompt("/fresh");
   let picker = await selection;
   assert.deepEqual(picker.options, ["1. first from file · local/selected", "2. second from file · local/selected",
     "3. third.md · local/selected", "Resume queue"]);
@@ -312,18 +373,18 @@ const timer = setInterval(() => {
   assert.equal((await client.getState()).model.id, "selected");
 
   await rm(join(dir, "release"));
-  await client.prompt("/multi first.md");
-  await client.prompt("/multi only waiting prompt");
+  await client.prompt("/fresh first.md");
+  await client.prompt("/fresh only waiting prompt");
   selection = nextDialog("select");
-  const clearing = client.prompt("/multi");
+  const clearing = client.prompt("/fresh");
   picker = await selection;
   actions = await reply(picker, picker.options[0]);
   assert.deepEqual(actions.options, ["Edit prompt", "Change model…", "Delete prompt"]);
   confirmation = await reply(actions, "Delete prompt", "confirm");
   answer(confirmation, { confirmed: true });
   await clearing;
-  await client.prompt("/multi fail.md");
-  await client.prompt("/multi discarded.md");
+  await client.prompt("/fresh fail.md");
+  await client.prompt("/fresh discarded.md");
   const failed = notice(/failed plan/);
   await writeFile(join(dir, "release"), "");
   assert.match(await failed, /fail\.md .*discarded 1 queued prompt/);
@@ -332,7 +393,7 @@ const timer = setInterval(() => {
   ]);
 });
 
-test("multi mode starts fresh batches from ordinary messages and forwards images to the child", { timeout: 15_000 }, async t => {
+test("fresh mode forwards images, starts fresh children, and resumes a child from its parent", { timeout: 20_000 }, async t => {
   const dir = await tempDir(t);
   const cli = fileURLToPath(new URL("bundle/cli.js", import.meta.resolve("@earendil-works/pi-coding-agent")));
   await symlink(cli, join(dir, "pi"));
@@ -340,8 +401,13 @@ test("multi mode starts fresh batches from ordinary messages and forwards images
   await writeFile(reload, `export default pi => pi.registerCommand("test-reload", { handler: (_, ctx) => ctx.reload() });`);
   const models = [{ id: "regular", name: "regular", input: ["text", "image"] }];
   const { client, requests } = await startModelSession(t, dir, { local: models }, ["-e", reload], { PATH: dir + ":" + process.env.PATH });
+  const parent = SessionManager.create(dir, join(dir, "parents"));
+  parent.appendMessage({ role: "user", content: "Earlier parent message", timestamp: Date.now() });
+  parent.appendCustomEntry("multi-mode", true);
   const statuses = [];
-  client.onEvent(e => { if (e.method === "setStatus" && e.statusKey === "multi-mode") statuses.push(e.statusText); });
+  client.onEvent(e => { if (e.method === "setStatus" && e.statusKey === "fresh-mode") statuses.push(e.statusText); });
+  await client.switchSession(parent.getSessionFile());
+  assert.equal(statuses.at(-1), "fresh mode");
   async function submit(text, images) {
     const finished = new Promise(resolve => {
       const off = client.onEvent(e => {
@@ -351,33 +417,56 @@ test("multi mode starts fresh batches from ordinary messages and forwards images
     assert.equal(await client.prompt(text, images), "handled");
     assert.equal(await finished, "Batch complete · 1 item");
   }
-  await client.prompt("/multi on");
-  assert.equal(statuses.at(-1), "multi mode");
   const image = { type: "image", mimeType: "image/png",
     data: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4zwAE/xkgFAAb8gP91pbyKwAAAABJRU5ErkJggg==" };
   await submit("Inspect the image", [image]);
   await client.prompt("/test-reload");
-  assert.equal(statuses.at(-1), "multi mode");
-  await submit("stop"); // Bare control words are prompts in multi mode.
+  assert.equal(statuses.at(-1), "fresh mode");
+  await submit("stop"); // Bare control words are prompts in fresh mode.
   assert.equal(requests.length, 2);
   assert.match(JSON.stringify(requests[0].messages), /data:image\/png;base64,/);
   assert.doesNotMatch(JSON.stringify(requests[1].messages), /Inspect the image/);
-  const results = (await client.getEntries()).entries.filter(entry => entry.customType === "multi-result");
+  const results = (await client.getEntries()).entries.filter(entry => entry.customType === "fresh-result");
   assert.deepEqual(results.map(({ data }) => [data.input, data.output, data.models]), [
     [1234, 56, ["local/regular-snapshot"]], [1234, 56, ["local/regular-snapshot"]],
   ]);
   const sessionIds = results.map(({ data }) => data.sessionId);
   assert.ok(sessionIds.every(id => typeof id === "string" && id.length > 0));
   assert.equal(new Set([...sessionIds, (await client.getState()).sessionId]).size, 3);
-  await client.prompt("/multi off");
+  await client.prompt("/fresh off");
+  await client.prompt("/test-reload");
   await client.promptAndWait("parent chat");
   assert.match(JSON.stringify(requests.at(-1).messages.at(-1)), /parent chat/);
   assert.doesNotMatch(JSON.stringify(requests.at(-1).messages), /data:image/);
   assert.equal(statuses.at(-1), undefined);
-  await client.prompt("/multi on");
+  await client.prompt("/fresh on");
   await client.newSession();
   await client.promptAndWait("new session chat");
   assert.match(JSON.stringify(requests.at(-1).messages.at(-1)), /new session chat/);
+
+  const notices = [];
+  client.onEvent(e => { if (e.method === "notify") notices.push(e.message); });
+  await client.prompt("/fresh resume");
+  assert.match(notices.at(-1), /No \/fresh child sessions/);
+
+  await client.switchSession(parent.getSessionFile());
+  let selection;
+  client.onEvent(event => {
+    if (event.method !== "select") return;
+    assert.deepEqual(event.options, ["1. Item 1/1 · stop", "2. Item 1/1 · Inspect the image"]);
+    const response = selection === undefined ? { cancelled: true } : { value: event.options[selection] };
+    client.process.stdin.write(JSON.stringify({ type: "extension_ui_response", id: event.id, ...response }) + "\n");
+  });
+  await client.prompt("/fresh resume");
+  assert.equal((await client.getState()).sessionId, parent.getSessionId());
+  selection = 1;
+  await client.prompt("/fresh resume");
+  assert.equal((await client.getState()).sessionId, sessionIds[0]);
+  await client.promptAndWait("Follow up on the image");
+  const conversation = JSON.stringify(requests.at(-1).messages);
+  assert.match(conversation, /Inspect the image/);
+  assert.match(conversation, /Follow up on the image/);
+  assert.doesNotMatch(conversation, /Earlier parent message/);
 });
 
 test("the headless reporter streams worker details and requests a stop before Pi exits", { timeout: 12_000 }, async t => {
@@ -404,11 +493,11 @@ test("the headless reporter streams worker details and requests a stop before Pi
     }
   `);
   const cli = fileURLToPath(new URL("bundle/cli.js", import.meta.resolve("@earendil-works/pi-coding-agent")));
-  const reporter = fileURLToPath(new URL("../extensions/multi/reporter.ts", import.meta.url));
+  const reporter = fileURLToPath(new URL("../extensions/fresh/reporter.ts", import.meta.url));
   const child = spawn(process.execPath, [cli, "-p", "--no-extensions", "--no-mcp", "--no-session",
     "-e", reporter, "-e", fixture, "/launch-fixture"], {
     cwd: dir, stdio: ["ignore", "ignore", "pipe", "pipe"],
-    env: { ...process.env, PI_CODING_AGENT_DIR: dir, PI_OFFLINE: "1", PI_MULTI_EVENTS: "1", PI_MULTI_READY: join(dir, "ready") },
+    env: { ...process.env, PI_CODING_AGENT_DIR: dir, PI_OFFLINE: "1", PI_FRESH_EVENTS: "1", PI_FRESH_READY: join(dir, "ready") },
   });
   t.after(() => child.kill("SIGKILL"));
   const exit = once(child, "close");
