@@ -11,6 +11,7 @@ test("Pi discovers the package extensions and can enable each one independently"
   t.after(() => rm(dir, { recursive: true, force: true }));
   const source = fileURLToPath(new URL("../", import.meta.url));
   const expected = {
+    "extensions/active-sessions/index.ts": [],
     "extensions/auto-update/index.ts": [],
     "extensions/fresh/index.ts": ["fresh"],
     "extensions/tui/index.ts": ["footer-colors", "model-colors"],

@@ -5,6 +5,7 @@
   "type": "module",
   "pi": {
     "extensions": [
+      "./extensions/active-sessions/index.ts",
       "./extensions/auto-update/index.ts",
       "./extensions/fresh/index.ts",
       "./extensions/skill-models/index.ts",

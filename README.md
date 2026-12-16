@@ -1,9 +1,10 @@
 # my-pi
 
-One Pi package with six independently selectable extensions.
+One Pi package with seven independently selectable extensions.
 
 | Extension | What it does |
 | --- | --- |
+| [active-sessions](extensions/active-sessions/) | Records which Pi sessions are open and whether each agent is busy or idle |
 | [auto-update](extensions/auto-update/) | Updates Pi and its installed packages in the background on interactive startup |
 | [fresh](extensions/fresh/) | Queues prompts from text or Markdown files and runs each in a fresh session |
 | [tui](extensions/tui/) | Customizes the prompt, working indicator, and two-row footer |
@@ -20,6 +21,20 @@ pi install git:github.com/ericbiewener/my-pi
 All extensions load by default. Run `pi config` to enable or disable them individually. Restart Pi or run `/reload` to apply changes. If you use pi-open-tui too, keep this package after it in Pi's package list and leave pi-open-tui's “Footer in editor border” option off.
 
 To try the package from a checkout for one session, run `pnpm install`, then `pi --no-extensions -e .`. To try a single extension, pass its entry point, for example `pi --no-extensions -e ./extensions/tui/index.ts`. Use `pi install .` to load the checkout in regular sessions while developing.
+
+## Find active sessions
+
+Each Pi process writes `active/<pid>.json` in its agent directory (normally `~/.pi/agent`). To list sessions with a heartbeat in the last minute, run this with `jq` installed.
+
+```sh
+find "${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/active" -type f -name '*.json' -mmin -1 -exec jq -c . {} +
+```
+
+Each record contains `pid`, `sessionId`, `sessionFile`, `cwd`, `mode` (`tui`, `rpc`, `print`, or `json`), and `status`. The session file path can appear before Pi writes the first message. With `--no-session`, the path is `null`.
+
+Both `idle` and `busy` mean the session is open. The status becomes `busy` on `agent_start` and stays busy through retries and queued follow-ups. It returns to `idle` on `agent_settled`, even if you canceled the run. Switching sessions replaces the record. Closing Pi removes it.
+
+The extension refreshes the file's modification time every 15 seconds. After a crash, the command above can show the session for up to a minute. Each Pi startup removes records for processes that have exited. For an immediate check, use `kill -0 <pid>` with the PID from the record. A reused PID can pass that check, so also check the heartbeat.
 
 ## Background updates
 

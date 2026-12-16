@@ -25,6 +25,16 @@ export function readConfigObject(path: string): Record<string, unknown> {
   return config;
 }
 
+export function writeJsonAtomic(path: string, value: unknown) {
+  const temp = path + "." + randomUUID() + ".tmp";
+  try {
+    writeFileSync(temp, JSON.stringify(value, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    renameSync(temp, path);
+  } finally {
+    rmSync(temp, { force: true });
+  }
+}
+
 export function saveConfig<T>(path: string, previous: T, next: T, read: (path: string) => T,
     conflictMessage = "Another session changed the color rules. Reopen the color settings to edit the updated list.") {
   if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) path = realpathSync(path);
@@ -34,13 +44,7 @@ export function saveConfig<T>(path: string, previous: T, next: T, read: (path: s
     if (!isDeepStrictEqual(read(path), previous)) {
       throw new Error(conflictMessage);
     }
-    const temp = path + "." + randomUUID() + ".tmp";
-    try {
-      writeFileSync(temp, JSON.stringify(next, null, 2) + "\n", { flag: "wx", mode: 0o600 });
-      renameSync(temp, path);
-    } finally {
-      rmSync(temp, { force: true });
-    }
+    writeJsonAtomic(path, next);
   } finally {
     unlock();
   }
