@@ -1,11 +1,12 @@
 # my-pi
 
-One Pi package with seven independently selectable extensions.
+One Pi package with eight independently selectable extensions.
 
 | Extension | What it does |
 | --- | --- |
 | [active-sessions](extensions/active-sessions/) | Records which Pi sessions are open and whether each agent is busy or idle |
 | [auto-update](extensions/auto-update/) | Updates Pi and its installed packages in the background on interactive startup |
+| [budget](extensions/budget/) | Sets a one-time spending limit for the next prompt in this conversation |
 | [fresh](extensions/fresh/) | Queues prompts from text or Markdown files and runs each in a fresh session |
 | [tui](extensions/tui/) | Customizes the prompt, working indicator, and two-row footer |
 | [skill-models](extensions/skill-models/) | Pins a model to a skill and restores the session model afterward |
@@ -43,6 +44,23 @@ When you launch interactive Pi, the auto-update extension starts `pi update --al
 The extension hides Pi’s **Update Available** and **Package Updates Available** banners. If the background update fails while Pi is open, a warning appears. The latest update log is `~/.pi/agent/auto-update.log` (or `auto-update.log` in your custom agent directory).
 
 Offline launches, noninteractive sessions, and in-session commands such as `/reload` skip the update. Setting `PI_SKIP_VERSION_CHECK=1` also skips it. To turn off background updates, deselect **auto-update** in `pi config`.
+
+## Set a budget for one prompt
+
+Run `/budget 2.50`, then send your prompt as usual. Each budget starts at $0. In this example, the review gets $2.50 and the follow-up gets its own $0.75, regardless of what the review cost.
+
+```text
+/budget 2.50
+Review the changes to the footer.
+/budget 0.75
+Add a regression test for the wrapping issue.
+```
+
+The footer shows spending against the active limit, alongside any budget waiting for the next prompt. Run `/budget` to check both. Setting another amount replaces the waiting budget. `/budget off` clears it. Neither changes a prompt already running.
+
+Pi starts the budget when it delivers your next user message, including a queued follow-up. Messages delivered together share one budget. When the work finishes or you cancel it, Pi reports the cost and clears the active limit. Later prompts run without a limit unless you set another one. Reloading or switching sessions clears waiting budgets. A budget in this conversation does not apply to separate `/fresh` sessions.
+
+**The limit is best effort.** Pi counts reported or estimated costs for model responses, retries, tool results, and compaction during the prompt. It stops further work when the recorded total reaches the limit. A request or tool already in progress can take the total over budget. Costs Pi cannot price or that tools omit are excluded.
 
 ## Queue prompts in fresh sessions
 

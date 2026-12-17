@@ -13,6 +13,7 @@ test("Pi discovers the package extensions and can enable each one independently"
   const expected = {
     "extensions/active-sessions/index.ts": [],
     "extensions/auto-update/index.ts": [],
+    "extensions/budget/index.ts": ["budget"],
     "extensions/fresh/index.ts": ["fresh"],
     "extensions/tui/index.ts": ["footer-colors", "model-colors"],
     "extensions/skill-models/index.ts": ["skill-models"],

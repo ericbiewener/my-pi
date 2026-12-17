@@ -7,6 +7,7 @@ import { RpcClient } from "@earendil-works/pi-coding-agent";
 export async function startModelSession(t, dir, modelsByProvider, extraArgs = [], env = {}) {
   const requests = [];
   let hold;
+  let tool;
   const server = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -23,11 +24,15 @@ export async function startModelSession(t, dir, modelsByProvider, extraArgs = []
         return;
       }
     }
+    const delta = tool
+      ? { tool_calls: [{ index: 0, id: `call_${requests.length}`, type: "function", function: tool }] }
+      : { content: "OK" };
     const content = {
       model: request.model + "-snapshot",
-      choices: [{ index: 0, delta: { role: "assistant", content: "OK" }, finish_reason: "stop" }],
+      choices: [{ index: 0, delta: { role: "assistant", ...delta }, finish_reason: tool ? "tool_calls" : "stop" }],
       usage: { prompt_tokens: 1234, completion_tokens: 56, total_tokens: 1290 },
     };
+    tool = undefined;
     res.writeHead(200, { "Content-Type": "text/event-stream" });
     res.end(`data: ${JSON.stringify(content)}\n\ndata: [DONE]\n\n`);
   });
@@ -49,6 +54,9 @@ export async function startModelSession(t, dir, modelsByProvider, extraArgs = []
   return {
     client,
     requests,
+    callToolNext(name, args) {
+      tool = { name, arguments: JSON.stringify(args) };
+    },
     holdNextRequest() {
       hold = { started: Promise.withResolvers(), release: Promise.withResolvers() };
       return hold;
