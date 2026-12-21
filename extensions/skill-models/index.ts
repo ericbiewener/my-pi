@@ -1,16 +1,19 @@
 import { join } from "node:path";
-import { getAgentDir, parseSkillBlock, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { isObject, readConfigObject } from "../../lib/config.ts";
 import { reportError } from "../../lib/report-error.ts";
+import { commandForInput, deliveredCommand, taggedPrompt } from "./commands.ts";
 
 type Model = NonNullable<ExtensionContext["model"]>;
+type PinKey = "skillModels" | "commandModels";
 
-export function readSkillModelConfig(path: string): Record<string, unknown> & { skillModels?: Record<string, unknown> } {
+export function readPins(path: string, key: PinKey) {
   const config = readConfigObject(path);
-  if (config.skillModels !== undefined && !isObject(config.skillModels)) {
-    throw new Error(`Expected skillModels in ${path} to map skill names to model IDs.`);
+  const pins = config[key];
+  if (pins !== undefined && !isObject(pins)) {
+    throw new Error(`Expected ${key} in ${path} to map names to model IDs.`);
   }
-  return config;
+  return { config, pins: pins ?? {} };
 }
 
 export default function skillModels(pi: ExtensionAPI) {
@@ -18,12 +21,11 @@ export default function skillModels(pi: ExtensionAPI) {
   let restore: { model: Model; thinking: ReturnType<typeof pi.getThinkingLevel>; target: Model } | undefined;
   let turnModel: Model | undefined;
 
-  function skillModel(name: string, ctx: ExtensionContext, location?: string) {
-    // Use Pi's winning skill, including command-only skills and those from packages.
-    const command = pi.getCommands().find(command => command.source === "skill" && command.name === `skill:${name}`);
-    if (!command || (location !== undefined && location !== command.sourceInfo.path)) return;
-    const pins = readSkillModelConfig(configPath).skillModels;
-    if (!pins || !Object.hasOwn(pins, name)) return;
+  function pinnedModel(command: string, ctx: ExtensionContext) {
+    const skill = command.startsWith("skill:");
+    const name = skill ? command.slice("skill:".length) : command;
+    const { pins } = readPins(configPath, skill ? "skillModels" : "commandModels");
+    if (!Object.hasOwn(pins, name)) return;
     const pin = pins[name];
     const match = typeof pin === "string" && /^([^/\s]+)\/(\S+)$/.exec(pin);
     if (!match) throw new Error(`Use a provider/model-id string for "${name}" in ${configPath}.`);
@@ -33,28 +35,30 @@ export default function skillModels(pi: ExtensionAPI) {
     return model;
   }
 
-  pi.registerCommand("skill-models", {
-    description: "Choose which model runs a skill",
-    async handler(_args, ctx) {
-      if (!ctx.hasUI) return reportError(ctx, `Open /skill-models in Pi or edit ${configPath}.`);
-      try {
-        const { configureSkillModel } = await import("./settings.ts");
-        await configureSkillModel(pi, ctx, configPath);
-      } catch (error) {
-        reportError(ctx, `Could not configure skill models in ${configPath}. ${error}`);
-      }
-    },
-  });
+  for (const kind of ["skill", "command"] as const) {
+    pi.registerCommand(`${kind}-models`, {
+      description: `Choose which model runs a ${kind}`,
+      async handler(_args, ctx) {
+        if (!ctx.hasUI) return reportError(ctx, `Open /${kind}-models in Pi or edit ${configPath}.`);
+        try {
+          const { configureModelPin } = await import("./settings.ts");
+          await configureModelPin(pi, ctx, configPath, kind);
+        } catch (error) {
+          reportError(ctx, `Could not configure ${kind} models in ${configPath}. ${error}`);
+        }
+      },
+    });
+  }
 
   // Reject an unusable pin before Pi records the prompt or adds it to a queue.
-  pi.on("input", (event, ctx) => {
-    if (!event.text.startsWith("/skill:")) return;
-    // Match Pi's native /skill:name argument boundary.
-    const name = event.text.split(" ", 1)[0].slice(7);
+  pi.on("input", async (event, ctx) => {
+    const command = commandForInput(pi, event);
+    if (!command) return;
     try {
-      skillModel(name, ctx);
+      if (!pinnedModel(command.name, ctx) || command.source === "skill") return;
+      return { action: "transform", text: await taggedPrompt(command, event.text) };
     } catch (error) {
-      reportError(ctx, `/skill:${name} stopped. ${error}`);
+      reportError(ctx, `/${command.name} stopped. ${error}`);
       return { action: "handled" };
     }
   });
@@ -64,17 +68,14 @@ export default function skillModels(pi: ExtensionAPI) {
   pi.on("model_select", () => { restore = undefined; });
   pi.on("message_start", async ({ message }, ctx) => {
     if (message.role !== "user") return;
-    const text = typeof message.content === "string" ? message.content :
-      message.content.find(part => part.type === "text")?.text;
-    if (!text?.startsWith("<skill ")) return;
-    const skill = parseSkillBlock(text);
-    if (!skill) return;
+    const command = deliveredCommand(pi, message);
+    if (!command) return;
     try {
       // Wait for delivery so a queued command cannot change an in-flight request.
-      const target = skillModel(skill.name, ctx, skill.location);
+      const target = pinnedModel(command, ctx);
       if (!target) return;
       if (turnModel && (target.provider !== turnModel.provider || target.id !== turnModel.id)) {
-        throw new Error("Skills delivered together require different models. Run them separately.");
+        throw new Error("Commands delivered together require different models. Run them separately.");
       }
       turnModel = target;
       const current = ctx.model;
@@ -85,7 +86,7 @@ export default function skillModels(pi: ExtensionAPI) {
       restore = { ...previous, target };
     } catch (error) {
       ctx.abort();
-      reportError(ctx, `/skill:${skill.name} stopped. ${error}`);
+      reportError(ctx, `/${command} stopped. ${error}`);
     }
   });
 

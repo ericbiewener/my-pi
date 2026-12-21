@@ -9,7 +9,7 @@ One Pi package with eight independently selectable extensions.
 | [budget](extensions/budget/) | Sets a one-time spending limit for the next prompt in this conversation |
 | [fresh](extensions/fresh/) | Queues prompts from text or Markdown files and runs each in a fresh session |
 | [tui](extensions/tui/) | Customizes the prompt, working indicator, and two-row footer |
-| [skill-models](extensions/skill-models/) | Pins a model to a skill and restores the session model afterward |
+| [skill-models](extensions/skill-models/) | Pins models to skills, prompt templates and `/clm-compact`, then restores the session model |
 | [supervise-models](extensions/supervise-models/) | Selects the primary model for `/supervise` from an ordered list |
 | [vision-fallback](extensions/vision-fallback/) | Lets text-only models use a vision model to analyze images |
 
@@ -125,23 +125,36 @@ claude-sonnet-4-5  high             [██░░░░░░░░░░] 14.3%
 ~/Repos/Work/opal-ai.topic*                                      clm 39k / 272k · r0  MCP: 0
 ```
 
-## Pin a model to a skill
+## Pin a model to a skill or command
 
-Run `/skill-models` in Pi. Choose a skill, then choose a model. **Pin current model** saves the displayed provider and model ID, so the skill keeps using it after you switch models or start a new session. **Use session model** clears the pin and follows whichever model is active when you run the skill. Escape cancels either picker. The command loads its settings UI on demand and uses Pi's local registries.
+Enable **skill-models** in `pi config` and run `/reload` if the pickers are missing. Choose the skill or command, then choose a model.
 
-The picker saves to `~/.pi/agent/my-pi.json` (or `my-pi.json` in your custom Pi agent directory). You can also edit `skillModels` directly using the exact `provider/model-id` from `pi --list-models`.
+| Picker | Applies to |
+| --- | --- |
+| `/skill-models` | Explicit skill calls such as `/skill:basic-review` |
+| `/command-models` | Markdown prompt templates such as `/commit` and the `/clm-compact` command from pi-clm |
+
+**Pin current model** saves the displayed provider and model ID across sessions. **Use session model** clears the pin. Escape cancels either picker.
+
+Both pickers save to `~/.pi/agent/my-pi.json` (or `my-pi.json` in your custom Pi agent directory). You can also edit the file directly. Use names without the leading `/` or `skill:` and exact `provider/model-id` values from `pi --list-models`.
 
 ```json
 {
   "skillModels": {
     "basic-review": "anthropic/claude-sonnet-4-6"
+  },
+  "commandModels": {
+    "commit": "openai/gpt-5",
+    "clm-compact": "anthropic/claude-sonnet-4-6"
   }
 }
 ```
 
-Run `/skill:basic-review` as usual, optionally followed by instructions. Pi uses the specified model from the skill's first request. After the run settles, including after cancellation, the extension restores the previous model and thinking level. If you select another model yourself during the run, that selection takes precedence.
+Invoke the command as usual, including any arguments. Pi switches models when it delivers the message, so a queued command leaves the current request alone. When the run settles, including after cancellation, Pi restores the previous model and thinking level. If you select another model during the run, that selection takes precedence. An unavailable model or missing credentials stops the pinned command. Changes apply on the next invocation.
 
-Pins apply to explicit skill commands, including queued commands when Pi delivers them. A plain-language request that leads the model to read a skill follows Pi's normal model selection. A missing model or credentials stops the pinned command with an error. Config edits take effect on the next invocation. Remove a skill's entry to use the session model again.
+A temporary pin for `/supervise` takes precedence over `superviseModels`. Clear the pin to resume the [supervisor selection rules](#supervise-an-implementation). Skills read during a plain-language request continue to use the session model.
+
+**CLM** works with the stock compaction prompt. If you use a [custom CLM prompt](https://github.com/lolipopshock/pi-clm/blob/main/docs/configuration.md), put `<!-- my-pi:clm-compact -->` on its own first line. The extension recognizes this marker only in messages sent by extensions. Pi's built-in `/compact` and other extension commands have separate handlers and are outside the picker.
 
 ## Use vision fallback with a text-only model
 

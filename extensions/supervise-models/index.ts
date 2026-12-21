@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { readConfigObject } from "../../lib/config.ts";
+import { isObject, readConfigObject } from "../../lib/config.ts";
 import { reportError } from "../../lib/report-error.ts";
 
 const marker = "<!-- my-pi:supervise -->\n";
@@ -10,8 +10,11 @@ export default function superviseModels(pi: ExtensionAPI) {
   const path = join(getAgentDir(), "my-pi.json");
 
   async function selectModel(ctx: ExtensionContext, deferSwitch = false) {
-    const models = readConfigObject(path).superviseModels;
+    const { superviseModels: models, commandModels } = readConfigObject(path);
     if (models === undefined) return;
+    // A temporary command pin takes precedence when the pinning extension is enabled.
+    if (isObject(commandModels) && Object.hasOwn(commandModels, "supervise") &&
+        pi.getCommands().some(cmd => cmd.source === "extension" && cmd.name === "command-models")) return;
     if (!Array.isArray(models) || !models.every(id => typeof id === "string" && /^[^/\s]+\/\S+$/.test(id))) {
       throw new Error(`Expected superviseModels in ${path} to be an array of provider/model-id strings.`);
     }

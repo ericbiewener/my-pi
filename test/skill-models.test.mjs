@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { startModelSession } from "./model-session.mjs";
-import { configureSkillModel } from "../extensions/skill-models/settings.ts";
+import { configureModelPin } from "../extensions/skill-models/settings.ts";
 
 test("the picker lists skills before models and only saves a confirmed change", async t => {
   const dir = await mkdtemp(join(tmpdir(), "pi-skill-picker-"));
@@ -29,7 +29,7 @@ test("the picker lists skills before models and only saves a confirmed change", 
   async function pick(...choices) {
     menus.length = 0;
     const ui = { select(_title, options) { menus.push(options); return choices.shift(); }, notify() {} };
-    await configureSkillModel(pi, { ui, model: activeModel, modelRegistry: registry }, path);
+    await configureModelPin(pi, { ui, model: activeModel, modelRegistry: registry }, path, "skill");
   }
   await pick(undefined);
   assert.deepEqual(menus, [["basic-review", "imported"]]);

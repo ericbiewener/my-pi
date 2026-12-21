@@ -63,4 +63,11 @@ test("Pi keeps a listed supervisor or switches to the first model when the promp
   await settled;
   assert.deepEqual(requests.slice(-2).map(request => request.model), ["regular", "primary"]);
   assert.equal((await client.getState()).model.id, "primary");
+
+  await writeFile(configPath, JSON.stringify({
+    superviseModels: ["local/missing"], commandModels: { supervise: "local/alternate" },
+  }));
+  await client.promptAndWait("/supervise Use a temporary pin.");
+  assert.equal(requests.at(-1).model, "alternate");
+  assert.equal((await client.getState()).model.id, "primary");
 });

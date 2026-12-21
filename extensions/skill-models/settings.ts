@@ -1,18 +1,22 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { saveConfig } from "../../lib/config.ts";
-import { readSkillModelConfig } from "./index.ts";
+import { readConfigObject, saveConfig } from "../../lib/config.ts";
+import { supportsCommand } from "./commands.ts";
+import { readPins } from "./index.ts";
 
-export async function configureSkillModel(pi: ExtensionAPI, ctx: ExtensionContext, path: string) {
-  const skills = pi.getCommands().filter(command => command.source === "skill")
-    .map(command => command.name.slice("skill:".length)).sort();
-  if (!skills.length) return ctx.ui.notify("Pi has no available skills.", "info");
-  const skill = await ctx.ui.select("Choose a skill", skills);
-  if (skill === undefined) return;
+export async function configureModelPin(pi: ExtensionAPI, ctx: ExtensionContext, path: string, kind: "skill" | "command") {
+  const commands = pi.getCommands();
+  const names = kind === "skill"
+    ? commands.filter(cmd => cmd.source === "skill").map(cmd => cmd.name.slice("skill:".length))
+    : commands.filter((cmd, i) => supportsCommand(cmd) && commands.findIndex(c => c.name === cmd.name) === i)
+        .map(cmd => cmd.name);
+  if (!names.length) return ctx.ui.notify(`Pi has no available ${kind}s.`, "info");
+  const name = await ctx.ui.select(`Choose a ${kind}`, names.sort());
+  if (name === undefined) return;
 
-  const config = readSkillModelConfig(path);
-  const pins = config.skillModels ?? {};
-  const hasPin = Object.hasOwn(pins, skill);
-  const current = hasPin ? pins[skill] : undefined;
+  const key = `${kind}Models` as const;
+  const { config, pins } = readPins(path, key);
+  const hasPin = Object.hasOwn(pins, name);
+  const current = hasPin ? pins[name] : undefined;
   const activeModel = ctx.model;
   const activeId = activeModel && `${activeModel.provider}/${activeModel.id}`;
   const models = ctx.modelRegistry.getAvailable().map(model => `${model.provider}/${model.id}`).sort();
@@ -23,14 +27,14 @@ export async function configureSkillModel(pi: ExtensionAPI, ctx: ExtensionContex
     ? [current, useSession, ...models.filter(id => id !== current)]
     : [useSession, ...models];
   if (pinActive) options.splice(1, 0, pinActive);
-  const title = typeof current === "string" ? `Model for ${skill} (currently ${current})` : `Model for ${skill}`;
+  const title = typeof current === "string" ? `Model for ${name} (currently ${current})` : `Model for ${name}`;
   const selection = await ctx.ui.select(title, options);
   if (selection === undefined) return;
   const choice = activeId && selection === pinActive ? activeId : selection;
   if (choice === useSession ? !hasPin : choice === current) return;
-  const updated = { ...pins, [skill]: choice };
-  if (choice === useSession) delete updated[skill];
-  saveConfig(path, config, { ...config, skillModels: updated }, readSkillModelConfig,
-    "Another session changed the settings. Reopen /skill-models to edit the latest version.");
-  ctx.ui.notify(choice === useSession ? `${skill} will use the session model.` : `${skill} will use ${choice}.`, "info");
+  const updated = { ...pins, [name]: choice };
+  if (choice === useSession) delete updated[name];
+  saveConfig(path, config, { ...config, [key]: updated }, readConfigObject,
+    `Another session changed the settings. Reopen /${kind}-models to edit the latest version.`);
+  ctx.ui.notify(choice === useSession ? `${name} will use the session model.` : `${name} will use ${choice}.`, "info");
 }
