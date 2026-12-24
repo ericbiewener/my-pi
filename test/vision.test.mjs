@@ -8,7 +8,9 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { projectImages } from "../extensions/vision-fallback/analysis.ts";
 import { configureModel, readModel } from "../extensions/vision-fallback/settings.ts";
+import { startModelSession } from "./model-session.mjs";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGP4zwAE/xkgFAAb8gP91pbyKwAAAABJRU5ErkJggg==", "base64");
 const cli = fileURLToPath(new URL("bundle/cli.js", import.meta.resolve("@earendil-works/pi-coding-agent")));
@@ -55,6 +57,91 @@ test("the picker persists an available vision model, supports cancellation and d
   assert.equal((await readModel(file)).thinkingLevel, undefined);
   await configureModel("off", ctx, file);
   assert.equal(await readModel(file), undefined);
+});
+
+test("vision progress counts uncached images, groups comparisons and identifies files", async () => {
+  const image = { type: "image", data: png.toString("base64"), mimeType: "image/png" };
+  const paste = join(tmpdir(), "pi-clipboard-12345678-1234-4123-8123-123456789012.png");
+  const clip = { role: "user", content: [{ type: "text", text: "Read " + paste }, image] };
+  const messages = [
+    clip, clip,
+    { role: "user", content: [
+      { type: "text", text: '<file name="/tmp/before.png"></file>\n<file name="/tmp/after.png"></file>\nCompare.' },
+      image, image,
+    ] },
+    { role: "assistant", content: [{ type: "toolCall", id: "a", name: "read", arguments: { path: "dir/result.png" } }] },
+    { role: "toolResult", toolName: "read", toolCallId: "a", content: [image] },
+  ];
+  const saved = new Map(), failures = new Map();
+  const updates = [], warnings = [];
+  let requests = 0;
+  const ctx = {
+    hasUI: true,
+    ui: {
+      setWidget(key, lines) { assert.equal(key, "vision-fallback"); updates.push(lines?.[0]); },
+      setStatus() {},
+      notify(message) { warnings.push(message); },
+    },
+    modelRegistry: {
+      find: () => ({ input: ["image"] }),
+      async complete() {
+        if (++requests === 3) throw new Error("provider failed");
+        return { stopReason: "stop", content: [{ type: "text", text: "OK" }] };
+      },
+    },
+  };
+  const run = () => projectImages({ messages: structuredClone(messages) }, ctx, { model: "local/vision" }, saved, failures, () => {});
+  const result = await run();
+  assert.deepEqual(updates, [
+    "Vision fallback · Analyzing image 1 of 4 · clipboard-12345678.png",
+    "Vision fallback · Analyzing images 2–3 of 4 · before.png, after.png",
+    "Vision fallback · Analyzing image 4 of 4 · result.png",
+    undefined,
+  ]);
+  assert.match(warnings[0], /provider failed/);
+  assert.match(result.messages.at(-1).content[0].text, /Image analysis unavailable/);
+  updates.length = 0;
+  await run();
+  assert.equal(requests, 3);
+  assert.deepEqual(updates, []);
+  failures.clear();
+  await run();
+  assert.deepEqual(updates, ["Vision fallback · Analyzing image 1 of 1 · result.png", undefined]);
+});
+
+test("cancelling image analysis after switching to a text-only model is quiet and retryable", { timeout: 20_000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), "pi-vision-cancel-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await writeFile(join(dir, "pi-vision-fallback.json"), JSON.stringify({ model: "local/vision" }));
+  const { client, requests, holdNextRequest } = await startModelSession(t, dir, { local: [
+    { id: "regular", input: ["text", "image"] },
+    { id: "text", input: ["text"] },
+    { id: "vision", input: ["text", "image"] },
+  ] });
+  await client.promptAndWait("Read the screenshot.", [{ type: "image", data: png.toString("base64"), mimeType: "image/png" }]);
+  await client.setModel("local", "text");
+
+  const gate = holdNextRequest();
+  const turn = client.promptAndWait("What did it say?");
+  await gate.started.promise;
+  try {
+    assert.deepEqual(requests.map(r => r.model), ["regular", "vision"]);
+    await client.abort();
+  } finally {
+    gate.release.resolve();
+  }
+  const events = await turn;
+  assert.deepEqual(events.filter(e => e.type === "extension_error" || e.method === "notify"), []);
+  const statuses = events.filter(e => e.statusKey === "vision-fallback");
+  assert.equal(statuses.length, 2);
+  assert.equal(statuses.at(-1).statusText, undefined);
+  assert.deepEqual(events.filter(e => e.widgetKey === "vision-fallback").map(e => e.widgetLines), [
+    ["Vision fallback · Analyzing image 1 of 1"], undefined,
+  ]);
+
+  await client.promptAndWait("Try again.");
+  assert.deepEqual(requests.map(r => r.model), ["regular", "vision", "vision", "text"]);
+  assert.match(JSON.stringify(requests.at(-1).messages), /Image analysis from local\/vision/);
 });
 
 test("Pi delegates attachments, clipboard pastes and read results, and reuses analysis on resume", async t => {

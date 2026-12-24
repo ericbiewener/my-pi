@@ -15,6 +15,7 @@ test("Pi discovers the package extensions and can enable each one independently"
     "extensions/auto-update/index.ts": [],
     "extensions/budget/index.ts": ["budget"],
     "extensions/fresh/index.ts": ["fresh"],
+    "extensions/obsidian/index.ts": ["o"],
     "extensions/tui/index.ts": ["footer-colors", "model-colors"],
     "extensions/skill-models/index.ts": ["command-models", "skill-models"],
     "extensions/supervise-models/index.ts": [],

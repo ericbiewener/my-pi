@@ -10,12 +10,18 @@ const prefix = join(tmpdir(), "pi-clipboard-").replace(/[.*+?^$(){}|[\]\\]/g, "\
 const uuid = "[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}";
 const clipboardPath = new RegExp('(?<![\\w./\\\\-])' + prefix + uuid + '\\.(png|jpg|webp|gif)(?![\\w/\\\\-]|\\.\\w)', 'g');
 
-export async function clipboardImages(text: string, warn: (message: string) => void): Promise<ImageContent[]> {
-  const images: ImageContent[] = [];
+export function* clipboardFiles(text: string) {
   const seen = new Set<string>();
   for (const [path, extension] of text.matchAll(clipboardPath)) {
     if (seen.has(path)) continue;
     seen.add(path);
+    yield { path, extension };
+  }
+}
+
+export async function clipboardImages(text: string, warn: (message: string) => void): Promise<ImageContent[]> {
+  const images: ImageContent[] = [];
+  for (const { path, extension } of clipboardFiles(text)) {
     try {
       const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {

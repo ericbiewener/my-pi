@@ -1,6 +1,6 @@
 # my-pi
 
-One Pi package with eight independently selectable extensions.
+One Pi package with nine independently selectable extensions.
 
 | Extension | What it does |
 | --- | --- |
@@ -8,6 +8,7 @@ One Pi package with eight independently selectable extensions.
 | [auto-update](extensions/auto-update/) | Updates Pi and its installed packages in the background on interactive startup |
 | [budget](extensions/budget/) | Sets a one-time spending limit for the next prompt in this conversation |
 | [fresh](extensions/fresh/) | Queues prompts from text or Markdown files and runs each in a fresh session |
+| [obsidian](extensions/obsidian/) | Posts an `/ai` comment on the current PR and pulls the next commit from origin |
 | [tui](extensions/tui/) | Customizes the prompt, working indicator, and two-row footer |
 | [skill-models](extensions/skill-models/) | Pins models to skills, prompt templates and `/clm-compact`, then restores the session model |
 | [supervise-models](extensions/supervise-models/) | Selects the primary model for `/supervise` from an ordered list |
@@ -90,6 +91,20 @@ After each successful item, the parent shows an `Item 2/3 complete` notice and e
 
 Use `/fresh stop` to cancel the active prompt and discard waiting prompts. Leaving the session or reloading also cancels the queue. Cancellation requests a stop for tracked detached workers before ending the current child process. If a prompt fails, the queue stops there.
 
+## Send a PR request with Obsidian
+
+On a branch with an open GitHub PR, run a command like this in Pi.
+
+```text
+/o Add a regression test for the footer wrapping issue.
+```
+
+Obsidian uses the authenticated GitHub CLI (`gh`) to post `/ai Add a regression test for the footer wrapping issue.` on the PR. The PR head must match the same branch on `origin`.
+
+The footer shows **Obsidian · polling origin/your-branch** while Pi checks every 10 seconds. You can keep using Pi. The first new commit on the branch, from any author, triggers a fast-forward update. Pi shows the commit ID and tells you when it’s ready for the next command. If you switch branches, history diverges, or the update would overwrite local edits, Obsidian stops and reports the problem.
+
+Run `/o` without text to stop polling. Reloading, switching sessions, or closing Pi also stops polling. The comment stays on the PR.
+
 ## Supervise an implementation
 
 Give the primary agent a task, or run `/supervise` on its own for a task you have already discussed.
@@ -159,6 +174,8 @@ A temporary pin for `/supervise` takes precedence over `superviseModels`. Clear 
 ## Use vision fallback with a text-only model
 
 Run `/vision-model` to choose an image-capable model and its thinking level. Paste a screenshot, attach one on the CLI, or ask Pi to read an image. The vision model receives the images and your question together. Your text-only model gets the findings and continues the task. An image-capable primary model receives the original images directly.
+
+When you switch to a text-only model, the next turn also checks earlier images in the conversation. A line above the prompt shows which images are being analyzed, for example `Vision fallback · Analyzing images 2–3 of 6 · before.png, after.png`. Images from the same message are analyzed together. The count skips cached analyses and duplicate requests.
 
 | Command | Action |
 | --- | --- |
